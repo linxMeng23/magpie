@@ -61,6 +61,7 @@ import (
 
 	"github.com/yetone/magpie/internal/capre"
 	"github.com/yetone/magpie/internal/edit"
+	"github.com/yetone/magpie/internal/filelock"
 	"github.com/yetone/magpie/internal/filememo"
 )
 
@@ -307,8 +308,35 @@ type openClawWas struct {
 	// Made are the key paths of objects that weren't there before magpie,
 	// and, ending in [], of the allow lists magpie added magpie/* to
 	Made []string `json:"made,omitempty"`
+	// Added is the ref this config gained from a successful pick, never a pre-existing choice.
+	Added string `json:"added,omitempty"`
 	// File: the file wasn't there before magpie
 	File bool `json:"file,omitempty"`
+}
+
+// editRefs works on the same bytes PatchJSON will change. An old stash
+// without Added owns nothing. An alias or other edit makes the ref the user's.
+func (w *openClawWas) editRefs(ms gjson.Result, pick string, set []edit.KV, del []string) ([]edit.KV, []string) {
+	was := w.Added
+	w.Added = ""
+	if !ms.IsObject() {
+		return set, del
+	}
+	if prefixed(was) {
+		key := gjson.Escape(was)
+		if v := ms.Get(key); v.IsObject() && len(v.Map()) == 0 {
+			if was == pick {
+				w.Added = was
+			} else {
+				del = append(del, openClawModels+"."+key)
+			}
+		}
+	}
+	if pick != "" && !ms.Get(gjson.Escape(pick)).Exists() {
+		w.Added = pick
+		set = append(set, edit.KV{Path: openClawModels + "." + gjson.Escape(pick), Value: map[string]any{}})
+	}
+	return set, del
 }
 
 // madeAllows records the allow lists set widens (openClawWiden) as made
@@ -337,16 +365,62 @@ func openClawAt(at place) *Agent {
 	// the names magpie wrote last in its model entries, as JSON {id: name}
 	// (openClawWant)
 	keyNames := at.key("openclaw:" + path + ":names")
+	// The two keys are one recovery record. An unreadable stash isn't an
+	// empty one, and a failed removal must leave the config retryable.
+	type record struct{ model, names string }
+	load := func() (record, openClawWas, error) {
+		m, err := stashLoadChecked()
+		saved := record{m[keyWas], m[keyNames]}
+		var was openClawWas
+		if err == nil && saved.model != "" {
+			err = json.Unmarshal([]byte(saved.model), &was)
+		}
+		return saved, was, err
+	}
+	replace := func(old, next record) error {
+		if old == next {
+			return nil
+		}
+		values := map[string]string{keyWas: next.model, keyNames: next.names}
+		if isGenKey(keyWas) {
+			stash(values)
+			return nil
+		}
+		stashMu.Lock()
+		defer stashMu.Unlock()
+		m, err := stashLoadChecked()
+		if err != nil {
+			return err
+		}
+		if m[keyWas] != old.model || m[keyNames] != old.names {
+			return fmt.Errorf("OpenClaw's saved settings changed during the edit; try again")
+		}
+		for key, value := range values {
+			if value == "" {
+				delete(m, key)
+			} else {
+				m[key] = value
+			}
+		}
+		return stashWrite(m)
+	}
 	read := func() gjson.Result {
 		s, _ := openClawLook(path)
 		return gjson.ParseBytes(s)
 	}
 	ours := func(c gjson.Result) bool { return prefixed(openClawPrimary(c.Get(openClawModel))) }
 	// patch applies sets and deletes to the file as it is, in one write
-	patch := func(set []edit.KV, del []string) error {
+	patch := func(set []edit.KV, del []string, was *openClawWas, pick string) error {
 		raw, err := edit.Read(path)
 		if err != nil {
 			return err
+		}
+		if was != nil {
+			plain, err := openClawPlain(path, raw)
+			if err != nil {
+				return err
+			}
+			set, del = was.editRefs(gjson.GetBytes(plain, openClawModels), pick, set, del)
 		}
 		out, err := edit.PatchJSON(raw, set, del)
 		if err != nil {
@@ -385,9 +459,8 @@ func openClawAt(at place) *Agent {
 	// it writes nothing when the file has it all already. made is what
 	// magpie made before (openClawWas.Made), for the allow lists
 	// (openClawWiden).
-	wire := func(c gjson.Result, model string, made []string) ([]edit.KV, []string) {
+	wire := func(c gjson.Result, model string, made []string, next *record) []edit.KV {
 		var set []edit.KV
-		var del []string
 		p := c.Get(openClawProvider)
 		for k, v := range openClawProviderAt(at.gw()) {
 			if p.Get(k).String() != v || p.Get(k).Type != gjson.String {
@@ -395,18 +468,18 @@ func openClawAt(at place) *Agent {
 			}
 		}
 		var wrote map[string]string
-		json.Unmarshal([]byte(stashShared()[keyNames]), &wrote)
+		json.Unmarshal([]byte(next.names), &wrote)
 		want, named := openClawWant(p.Get("models"), wrote)
 		if !maps.Equal(wrote, named) {
 			b, _ := json.Marshal(named)
-			stash(map[string]string{keyNames: string(b)})
+			next.names = string(b)
 		}
 		if !sameJSON(p.Get("models").Raw, want) {
 			set = append(set, edit.KV{Path: openClawProvider + ".models", Value: want})
 		}
 		set = append(set, openClawWiden(c, made, model != "")...)
 		if model == "" {
-			return set, del
+			return set
 		}
 		ref := magpieID + "/" + model
 		m := c.Get(openClawModel)
@@ -417,33 +490,28 @@ func openClawAt(at place) *Agent {
 		} else if m.String() != ref || m.Type != gjson.String {
 			set = append(set, edit.KV{Path: openClawModel, Value: ref})
 		}
-		// as `openclaw models set` does; the ref of a model magpie put
-		// there before goes, as it had nothing of the user's in it
-		if ms := c.Get(openClawModels); ms.IsObject() {
-			ms.ForEach(func(k, v gjson.Result) bool {
-				if prefixed(k.String()) && k.String() != ref && v.IsObject() && len(v.Map()) == 0 {
-					del = append(del, openClawModels+"."+openClawKey(k.String()))
-				}
-				return true
-			})
-			if !ms.Get(openClawKey(ref)).Exists() {
-				set = append(set, edit.KV{Path: openClawModels + "." + openClawKey(ref), Value: map[string]any{}})
-			}
-		}
-		return set, del
+		return set
 	}
 	// unwire takes magpie's provider out, and OpenClaw back to the model it
 	// ran on before — when it still runs on magpie's: a pick the user made
 	// since is theirs and stands. own, if given, is the model to run on.
-	unwire := func(own string) error {
+	unwire := func(own string) (err error) {
 		s, err := openClawRead(path)
 		if err != nil {
 			return err
 		}
 		c := gjson.ParseBytes(s)
-		var was openClawWas
-		json.Unmarshal([]byte(unstash(keyWas)), &was)
-		forget(keyNames)
+		saved, was, err := load()
+		if err != nil {
+			return err
+		}
+		// Keep the originals through the last trim or chmod. If removing
+		// them fails, the surrounding atomic edit restores the config.
+		defer func() {
+			if err == nil {
+				err = replace(saved, record{})
+			}
+		}()
 		var set []edit.KV
 		del := []string{openClawProvider}
 		m := c.Get(openClawModel)
@@ -470,14 +538,6 @@ func openClawAt(at place) *Agent {
 		default:
 			set = append(set, edit.KV{Path: openClawModel, Value: was.Model})
 		}
-		if ms := c.Get(openClawModels); ms.IsObject() {
-			ms.ForEach(func(k, v gjson.Result) bool {
-				if prefixed(k.String()) && v.IsObject() && len(v.Map()) == 0 {
-					del = append(del, openClawModels+"."+openClawKey(k.String()))
-				}
-				return true
-			})
-		}
 		for _, path := range openClawAllows(c) {
 			allow := c.Get(path)
 			if !allow.IsArray() || !slices.Contains(was.Made, path+"[]") {
@@ -496,7 +556,7 @@ func openClawAt(at place) *Agent {
 				set = append(set, edit.KV{Path: path, Value: list})
 			}
 		}
-		if err := patch(set, del); err != nil {
+		if err := patch(set, del, &was, ""); err != nil {
 			return err
 		}
 		// the objects magpie made, where nothing else is in them now,
@@ -534,10 +594,11 @@ func openClawAt(at place) *Agent {
 			return err
 		}
 		c := gjson.ParseBytes(s)
-		var was openClawWas
-		if b := stashShared()[keyWas]; b != "" {
-			json.Unmarshal([]byte(b), &was)
-		} else if !ours(c) {
+		saved, was, err := load()
+		if err != nil {
+			return err
+		}
+		if saved.model == "" && !ours(c) {
 			m := c.Get(openClawModel)
 			was = openClawWas{Had: m.Exists(), File: s == nil}
 			if m.Exists() {
@@ -549,13 +610,30 @@ func openClawAt(at place) *Agent {
 				was.Made = append(was.Made, k)
 			}
 		}
-		set, del := wire(c, model, was.Made)
+		next := saved
+		set := wire(c, model, was.Made, &next)
 		was.madeAllows(set)
-		b, _ := json.Marshal(was)
-		stash(map[string]string{keyWas: string(b)})
-		return patch(set, del)
+		// Protect the original before the first write. Only a successful
+		// pick owns its ref; a failed attempt must not own a later native pick.
+		staged := saved
+		if saved.model == "" {
+			b, _ := json.Marshal(was)
+			staged.model = string(b)
+			if err := replace(saved, staged); err != nil {
+				return err
+			}
+		}
+		if err = patch(set, nil, &was, magpieID+"/"+model); err == nil {
+			b, _ := json.Marshal(was)
+			next.model = string(b)
+			err = replace(staged, next)
+		}
+		if err != nil {
+			return errors.Join(err, replace(staged, saved))
+		}
+		return nil
 	}
-	return atomic(&Agent{
+	a := atomic(&Agent{
 		ID: "openclaw", Name: "OpenClaw", Icon: "openclaw", Spelled: prefixed,
 		Bin: "openclaw", Dir: dir, Path: path,
 		Notice:   func() string { return noticeOpenClaw.String() },
@@ -571,20 +649,24 @@ func openClawAt(at place) *Agent {
 			}
 			// the allow lists widened where magpie knows what it made, so
 			// that Disconnect takes magpie/* out again
-			b := stashShared()[keyWas]
-			var was openClawWas
-			json.Unmarshal([]byte(b), &was)
-			set, del := wire(c, "", was.Made)
-			if b == "" {
+			saved, was, err := load()
+			if err != nil {
+				return err
+			}
+			next := saved
+			set := wire(c, "", was.Made, &next)
+			if saved.model == "" {
 				set = slices.DeleteFunc(set, func(kv edit.KV) bool { return strings.HasSuffix(kv.Path, ".modelPolicy.allow") })
 			} else if was.madeAllows(set) {
 				b, _ := json.Marshal(was)
-				stash(map[string]string{keyWas: string(b)})
+				next.model = string(b)
 			}
-			if len(set) == 0 && len(del) == 0 {
-				return nil
+			if len(set) != 0 {
+				if err := patch(set, nil, nil, ""); err != nil {
+					return err
+				}
 			}
-			return patch(set, del)
+			return replace(saved, next)
 		},
 		Check: func() string {
 			s, err := openClawLook(path)
@@ -626,15 +708,32 @@ func openClawAt(at place) *Agent {
 					return nil
 				}
 				if m := c.Get(openClawModel); m.IsObject() {
-					return patch([]edit.KV{{Path: openClawModel + ".primary", Value: v}}, nil)
+					return patch([]edit.KV{{Path: openClawModel + ".primary", Value: v}}, nil, nil, "")
 				}
-				return patch([]edit.KV{{Path: openClawModel, Value: v}}, nil)
+				return patch([]edit.KV{{Path: openClawModel, Value: v}}, nil, nil, "")
 			},
 			Options: func(cur map[string]string) []Option {
 				return withVia(openClawOwn(keyWas, cur["model"]), "openclaw", magpieID+"/")
 			},
 		}},
 	}, path)
+	// Lock before atomic takes its snapshot and through any rollback.
+	// Otherwise a losing concurrent pick can roll a winning one back.
+	// The lock lives with the stash, never in OpenClaw's directory.
+	if !isGenKey(keyWas) {
+		locked := func(fn func() error) error {
+			unlock, held := filelock.Lock(stashPath()+".openclaw.lock", filelock.Wait)
+			if !held {
+				return fmt.Errorf("could not lock OpenClaw settings; try again")
+			}
+			defer unlock()
+			return fn()
+		}
+		set, sync := a.Fields[0].Set, a.Sync
+		a.Fields[0].Set = func(v string) error { return locked(func() error { return set(v) }) }
+		a.Sync = func() error { return locked(sync) }
+	}
+	return a
 }
 
 // openClawOwn is the model OpenClaw ran on before magpie, or runs on now,
