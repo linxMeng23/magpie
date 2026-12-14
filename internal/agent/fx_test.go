@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/yetone/magpie/internal/edit"
+	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/testenv"
 )
@@ -229,6 +230,148 @@ func TestFxEfforts(t *testing.T) {
 	}
 	if _, ok := levels("think/deep"); !ok {
 		t.Errorf("a later fx given no levels:\n%s", readFile(path))
+	}
+}
+
+// The reporter in #9896 uses an array on a fork identifying itself
+// as fx 0.0.16. Neither stock 0.0.16 nor 0.0.17 can read the array.
+func TestFxProtectsForeignEfforts(t *testing.T) {
+	for _, tc := range []struct {
+		name, version, model, raw string
+	}{
+		{"array-old", "0.0.16", "think/deep", `["low","high","xhigh"]`},
+		{"array-new", "0.0.17", "think/wide", `["low","high"]`},
+		{"absent-model", "", "gone/model.1", `["custom"]`},
+		{"null", "0.0.17", "think/deep", `null`},
+		{"scalar", "0.0.17", "think/deep", `"high"`},
+	} {
+		for _, op := range []string{"sync", "pick", "stale-pick"} {
+			t.Run(tc.name+"/"+op, func(t *testing.T) {
+				home := keptEffortHome(t)
+				a := fx(home)
+				if err := os.MkdirAll(a.Dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				raw := `{"provider":"magpie","models":{"magpie":"think/deep"},"providers":{"magpie":{"model_metadata":{"` + tc.model + `":{"reasoning_efforts":` + tc.raw + `}}}}}`
+				if err := os.WriteFile(a.Path, []byte(raw), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				was := fxVersion
+				fxVersion = func(string) string { return tc.version }
+				t.Cleanup(func() { fxVersion = was })
+
+				var err error
+				switch op {
+				case "sync":
+					err = a.Sync()
+				case "pick":
+					err = a.Pick("model", "magpie/think/wide")
+				case "stale-pick":
+					err = a.Pick("model", "magpie/gone/model.1")
+				}
+				if err == nil || !strings.Contains(err.Error(), "reasoning_efforts") {
+					t.Errorf("expected an explanation about reasoning_efforts, got %v", err)
+				}
+				if got := readFile(a.Path); got != raw {
+					t.Error("changed settings despite an unrecognized effort format")
+				}
+			})
+		}
+	}
+}
+
+// A catalog sync holds reads. A user can edit settings while magpie
+// checks the fx version, after it has seen a provider without levels.
+func TestFxEffortsEditedDuringProbe(t *testing.T) {
+	home := keptEffortHome(t)
+	a := fx(home)
+	if err := edit.SetJSON(a.Path, edit.KV{Path: "providers.magpie", Value: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	defer filememo.Hold()()
+	if !edit.HasJSON(a.Path, "providers.magpie") {
+		t.Fatal("missing initial provider")
+	}
+	const raw = `{"providers":{"magpie":{"model_metadata":{"think/deep":{"reasoning_efforts":["low"]}}}}}`
+	was := fxVersion
+	fxVersion = func(string) string {
+		if err := os.WriteFile(a.Path, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return "0.0.17"
+	}
+	t.Cleanup(func() { fxVersion = was })
+	if err := a.Sync(); err == nil || readFile(a.Path) != raw {
+		t.Fatalf("sync did not protect the new setting: %v", err)
+	}
+}
+
+func TestFxKeepsProviderEditedDuringProbe(t *testing.T) {
+	home := keptEffortHome(t)
+	a := fx(home)
+	if err := edit.SetJSON(a.Path, edit.KV{Path: "providers.magpie", Value: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	defer filememo.Hold()()
+	if !edit.HasJSON(a.Path, "providers.magpie") {
+		t.Fatal("missing initial provider")
+	}
+	was := fxVersion
+	fxVersion = func(string) string {
+		const raw = `{"providers":{"magpie":{"reviewer_model":"think/wide","tool_choice_mode":"omit"}}}`
+		if err := os.WriteFile(a.Path, []byte(raw), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return "0.0.17"
+	}
+	t.Cleanup(func() { fxVersion = was })
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := edit.GetJSON(a.Path, "providers.magpie.reviewer_model"); v != "think/wide" {
+		t.Errorf("lost reviewer_model: %q", v)
+	}
+	if v, _ := edit.GetJSON(a.Path, "providers.magpie.tool_choice_mode"); v != "omit" {
+		t.Errorf("lost tool_choice_mode: %q", v)
+	}
+}
+
+// A different provider's levels are not magpie's. Once the user resolves
+// the conflicting entry, both kinds of update work again.
+func TestFxEffortsOnlyGuardMagpie(t *testing.T) {
+	home := keptEffortHome(t)
+	a := fx(home)
+	was := fxVersion
+	fxVersion = func(string) string { return "0.0.17" }
+	t.Cleanup(func() { fxVersion = was })
+	for _, key := range []string{"providers.other", "providers.magpie"} {
+		if err := edit.SetJSON(a.Path, edit.KV{Path: key + ".model_metadata.think/deep.reasoning_efforts", Value: []string{"high"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const other = "providers.other.model_metadata.think/deep.reasoning_efforts"
+	before, ok := edit.GetJSONRaw(a.Path, other)
+	if !ok {
+		t.Fatal("missing second provider")
+	}
+	if err := a.Pick("model", "magpie/think/deep"); err == nil || !strings.Contains(err.Error(), "reasoning_efforts") {
+		t.Fatalf("picker didn't report the conflict: %v", err)
+	}
+	if err := edit.DelJSON(a.Path, "providers.magpie.model_metadata.think/deep.reasoning_efforts"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Pick("model", "magpie/think/deep"); err != nil {
+		t.Fatal(err)
+	}
+	keptEffortModels(t, "deep", "fresh")
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := edit.GetJSONRaw(a.Path, other); got != before {
+		t.Errorf("changed another provider: %s", got)
+	}
+	if !edit.HasJSON(a.Path, "providers.magpie.model_metadata.think/fresh.reasoning_efforts.high") {
+		t.Error("didn't refresh the catalog after the conflict was resolved")
 	}
 }
 

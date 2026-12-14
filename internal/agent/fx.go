@@ -13,12 +13,17 @@ package agent
 // none. fx's own effort setting, one for every provider, stays the user's.
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/jsonc"
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/gateway"
@@ -122,9 +127,8 @@ func fx(home string) *Agent { return fxIn(here(home)) }
 func fxIn(at place) *Agent {
 	dir := at.join(".fx")
 	path := filepath.Join(dir, "settings.json")
-	// magpie's provider, with what the user set on it in fx kept
-	fxProvider := func(cur string) any {
-		return fxKept(path, fxProviderAt(cur, at.v1(), fxTakesEfforts(at.fxVersion())))
+	fxProvider := func(cur string) map[string]any {
+		return fxProviderAt(cur, at.v1(), fxTakesEfforts(at.fxVersion()))
 	}
 	get := func(k string) string { v, _ := edit.GetJSON(path, k); return v }
 	// the provider fx talks to; unset, it is Vercel's AI Gateway
@@ -160,7 +164,10 @@ func fxIn(at place) *Agent {
 		detect:   func() bool { return agentDir(dir) || !Taken(dir) && at.fxVersion() != "" },
 		ListOnly: true,
 		Sync: func() error {
-			return syncJSON(path, "providers."+magpieID, func() any { return fxProvider(fxModels(path)[magpieID]) })
+			if !edit.HasJSON(path, "providers."+magpieID) {
+				return nil
+			}
+			return fxWriteProvider(path, fxProvider(fxModels(path)[magpieID]), "")
 		},
 		Notice: func() string {
 			if Running(`(^|/)fx( |$)`) {
@@ -187,11 +194,15 @@ func fxIn(at place) *Agent {
 				return ""
 			},
 			Set: func(v string) error {
-				if ref, ok := strings.CutPrefix(v, magpieID+"/"); ok && isMagpie(ref) {
-					return edit.SetJSON(path,
-						edit.KV{Path: "providers." + magpieID, Value: fxProvider(ref)},
-						edit.KV{Path: "provider", Value: magpieID},
-						edit.KV{Path: "models." + magpieID, Value: ref})
+				if ref, ok := strings.CutPrefix(v, magpieID+"/"); ok {
+					if isMagpie(ref) {
+						return fxWriteProvider(path, fxProvider(ref), ref)
+					}
+					// A stale pick can fall through to fx's own models
+					// when it is no longer in the catalog.
+					if _, _, err := fxForWrite(path); err != nil {
+						return err
+					}
 				}
 				// fx's own: magpie steps out, back to the provider fx
 				// talks to without it
@@ -217,6 +228,60 @@ func fxIn(at place) *Agent {
 			},
 		}},
 	}
+}
+
+// fxForWrite checks the current provider before a refresh or a pick
+// through magpie. The reporter in #9896 uses an array on a fork that
+// identifies itself as 0.0.16. Stock 0.0.16 refuses the key and 0.0.17
+// takes an object. This writer emits only objects; neither erase other
+// shapes nor guess a conversion.
+func fxForWrite(path string) ([]byte, gjson.Result, error) {
+	raw, err := edit.Read(path)
+	if err != nil {
+		return nil, gjson.Result{}, err
+	}
+	cur := gjson.GetBytes(jsonc.ToJSON(raw), "providers."+magpieID)
+	var foreign bool
+	cur.Get("model_metadata").ForEach(func(_, model gjson.Result) bool {
+		levels := model.Get("reasoning_efforts")
+		foreign = levels.Exists() && !levels.IsObject()
+		return !foreign
+	})
+	if foreign {
+		return nil, gjson.Result{}, errors.New("fx: magpie left settings.json unchanged because a model's reasoning_efforts is not an object; back up your settings and review that field before retrying")
+	}
+	return raw, cur, nil
+}
+
+// fxWriteProvider replaces magpie's provider and, on a pick, selects
+// the model in the same edit. Take the user's settings from the bytes
+// to patch after the version probe, not a held snapshot from the start
+// of the catalog sync.
+func fxWriteProvider(path string, provider map[string]any, pick string) error {
+	raw, cur, err := fxForWrite(path)
+	if err != nil {
+		return err
+	}
+	fxKept(cur, provider)
+	if pick == "" && (!cur.Exists() || sameJSON(cur.Raw, provider)) {
+		return nil
+	}
+	set := []edit.KV{{Path: "providers." + magpieID, Value: provider}}
+	if pick != "" {
+		set = append(set, edit.KV{Path: "provider", Value: magpieID}, edit.KV{Path: "models." + magpieID, Value: pick})
+	}
+	out, err := edit.PatchJSON(raw, set, nil)
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	now, err := edit.Read(path)
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(raw, now) {
+		return errors.New("fx: settings.json changed during the edit; try again")
+	}
+	return edit.WriteAtomic(path, out)
 }
 
 // fxModels is settings.json's models, provider to model.
@@ -279,20 +344,20 @@ func fxProviderAt(cur, v1 string, efforts bool) map[string]any {
 	}
 }
 
-// fxKept is want, magpie's provider in fx's settings.json at path, with
-// what the user set on the one there kept: fx takes a reviewer_model on a
-// provider (the model its auto permission mode asks), which magpie doesn't
-// write, and a tool_choice_mode, which magpie writes "send" and the user
-// may turn to "omit" (src/core/config/configured_provider.zig); a sync wrote
-// both away on every start, as T3 Code's did (#2030). Its protocol,
-// address, auth and model_metadata are magpie's; auth is written whole, as
-// fx refuses an env beside type none.
-func fxKept(path string, want map[string]any) any {
-	key := "providers." + magpieID
-	if mode, ok := edit.GetJSON(path, key+".tool_choice_mode"); ok && (mode == "omit" || mode == "send") {
-		want["tool_choice_mode"] = mode
+// fxKept keeps the keys magpie doesn't write (notably reviewer_model)
+// and the user's tool_choice_mode of omit. Both objects magpie writes,
+// auth and model_metadata, are replaced whole: fx refuses an env beside
+// type none, and a model gone from the catalog must leave its picker.
+func fxKept(cur gjson.Result, want map[string]any) {
+	if !cur.IsObject() {
+		return
 	}
-	return theirsKept(path, key, func() any { return want }, "model_metadata", "auth")()
+	cur.ForEach(func(k, v gjson.Result) bool {
+		if _, written := want[k.Str]; !written || k.Str == "tool_choice_mode" && v.Str == "omit" {
+			want[k.Str] = json.RawMessage(v.Raw)
+		}
+		return true
+	})
 }
 
 // what fx says after a change (notice.go)
