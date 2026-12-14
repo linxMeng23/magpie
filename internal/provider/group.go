@@ -357,6 +357,12 @@ type Group struct {
 	// group carries both its window (Context) and its compaction and no
 	// provider needs either set for it. 0 leaves it to those.
 	Compact int `json:"compact,omitempty"`
+	// Output is the reply limit agents are told for the group, in tokens,
+	// when the user names one: rather than its members' longest, read
+	// beside the group's window (OutputWithin). It is told as typed,
+	// within the window, and asks no member for more than its own (the
+	// gateway lowers each, withMaxOutput). 0 is its members'.
+	Output int `json:"output,omitempty"`
 	// Levels are the reasoning levels agents are offered for the group,
 	// lowest first, when the user names them (#295): rather than those
 	// every member has, so that a member with few doesn't take the rest
@@ -2145,6 +2151,15 @@ func buildGroupEntries(entries []Entry) []Entry {
 		// of them in it, every member at max, offers it too, and the
 		// gateway sends max to the members that have no ultra
 		ultra := false
+		// Codex's Persistent mode (持续模式: keep working on a long task)
+		// is a level of the models whose vendor lists it, GPT-6.3 Astra on
+		// a ChatGPT account; a group with one in it offers it too, as it
+		// does Ultra, and the gateway sends the members that have none
+		// their top level (persistentFor). Left to the members' common
+		// levels, an auto group of a ChatGPT account's and Copilot's
+		// gpt-6.3-astra had no Persistent in Codex (YUZZ, caowuli on
+		// Discord)
+		persistent := false
 		chatgpt := false // a ChatGPT account answers for a member
 		for i, m := range ms {
 			chatgpt = chatgpt || m.Provider.Account != nil && m.Provider.Account.Agent == "codex"
@@ -2270,6 +2285,7 @@ func buildGroupEntries(entries []Entry) []Entry {
 				continue
 			}
 			ultra = ultra || slices.Contains(efforts, "ultra")
+			persistent = persistent || slices.Contains(efforts, PersistentEffort)
 			if !levelled {
 				e.Efforts, levelled = efforts, true
 				continue
@@ -2285,6 +2301,10 @@ func buildGroupEntries(entries []Entry) []Entry {
 		}
 		if ultra && slices.Contains(e.Efforts, "max") && !slices.Contains(e.Efforts, "ultra") {
 			e.Efforts = append(e.Efforts, "ultra")
+		}
+		// not over levels the user gave the group
+		if persistent && len(g.Levels) == 0 && len(e.Efforts) > 0 && !slices.Contains(e.Efforts, PersistentEffort) {
+			e.Efforts = append(e.Efforts, PersistentEffort)
 		}
 		// V2 for Ultra only when no member is a ChatGPT account's: a lead
 		// it answers seals its subagents' tasks (#141)
@@ -2310,6 +2330,9 @@ func buildGroupEntries(entries []Entry) []Entry {
 			if smallest, typed := smallestWindowBy(entries, find, ms); smallest > 0 {
 				e.Context, e.WindowSet = smallest, typed
 			}
+		}
+		if g.Output > 0 {
+			e.Output, e.OutputSet = g.Output, true
 		}
 		e.Family = g.Family
 		out = append(out, e)
@@ -2545,6 +2568,7 @@ func cleanGroup(g Group, f file, whole bool) (Group, error) {
 		g.Context = ContextSmallest
 	}
 	g.Compact = max(g.Compact, 0)
+	g.Output = max(g.Output, 0)
 	// the members it names and its patterns, without what the patterns
 	// matched when it was read: those are found again below, and stored
 	// never

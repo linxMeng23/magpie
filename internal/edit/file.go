@@ -148,11 +148,154 @@ func Filtered(f func(path string, data []byte) []byte, fn func() error) error {
 // written, temp files earlier writes of path left behind go, see
 // steady.RemoveStaleTemps.
 func WriteAtomic(path string, data []byte) error {
-	path, wrote, err := writeAtomic(path, data)
+	path, wrote, err := writeAtomic(path, data, nil)
 	if wrote {
 		steady.RemoveStaleTemps(path)
 	}
 	return err
+}
+
+// Revision is the exact input to a private config edit, including the
+// resolved destination of a symlink. A missing file has nil bytes; an
+// empty one has a non-nil, zero-length slice.
+type Revision struct {
+	path, target string
+	data         []byte
+}
+
+// revisionTarget also resolves the existing parent of an absent file.
+// Otherwise its target can change merely by creating it, or a retargeted
+// parent symlink can silently redirect the first write.
+func revisionTarget(path string) (string, error) {
+	p, err := Target(path)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
+		return p, err
+	}
+	var rest string
+	for {
+		dir, name := filepath.Split(p)
+		if name == "" || name == "." || name == ".." {
+			return "", fmt.Errorf("cannot resolve parent of %s", path)
+		}
+		rest = filepath.Join(name, rest)
+		if dir == "" {
+			dir = "."
+		}
+		root, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			return filepath.Join(root, rest), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		// Split keeps the trailing separator. Don't Clean a relative
+		// symlink's ".." past a symlink in a higher-level directory.
+		p = dir[:len(dir)-1]
+	}
+}
+
+// ReadRevision snapshots the exact file bytes, without stripping a BOM.
+func ReadRevision(path string) (Revision, error) {
+	target, err := revisionTarget(path)
+	if err != nil {
+		return Revision{}, err
+	}
+	raw, err := os.ReadFile(target)
+	if errors.Is(err, fs.ErrNotExist) {
+		raw, err = nil, nil
+	}
+	return Revision{path: path, target: target, data: raw}, err
+}
+
+func (v Revision) Bytes() []byte { return bytes.Clone(v.data) }
+
+// ReplaceIfUnchanged checks the original before writing (nil removes the
+// file) and returns what the filters and BOM handling actually wrote, so
+// undo can be guarded too. This narrows but cannot close the race between
+// the last check and a write by an editor that doesn't share our lock.
+func (v Revision) ReplaceIfUnchanged(after []byte) (Revision, error) {
+	return v.replace(after, false)
+}
+
+// Restore rolls back to a snapshot of this same file, only while the
+// latest revision still matches. Do not filter already-final bytes again.
+func (v Revision) Restore(original Revision) error {
+	if v.path != original.path || v.target != original.target {
+		return fmt.Errorf("cannot restore a different file")
+	}
+	_, err := v.replace(original.data, true)
+	return err
+}
+
+func (v Revision) replace(after []byte, exact bool) (Revision, error) {
+	guard := &replacement{before: v, exact: exact}
+	if after == nil {
+		if err := guard.check(v.target); err != nil {
+			return v, err
+		}
+		if v.data != nil {
+			if hardLinked(v.target) {
+				return v, fmt.Errorf("%s has other hard links; resolve them before removing it", v.path)
+			}
+			defer filememo.Forget()
+			if err := os.Remove(v.target); err != nil {
+				return v, err
+			}
+			v.data = nil
+		}
+		return v, nil
+	}
+	p, wrote, err := writeAtomic(v.path, after, guard)
+	if wrote {
+		steady.RemoveStaleTemps(p)
+	}
+	if err == nil {
+		v.data = bytes.Clone(guard.after)
+	}
+	return v, err
+}
+
+type replacement struct {
+	exact  bool
+	before Revision
+	after  []byte
+}
+
+func (g *replacement) check(path string) error {
+	if g == nil {
+		return nil
+	}
+	v := g.before
+	target, err := revisionTarget(v.path)
+	if err != nil {
+		return err
+	}
+	if target != v.target || path != v.target {
+		return fmt.Errorf("%s points to a different file; review it and try again", v.path)
+	}
+	st, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		if v.data == nil {
+			return nil
+		}
+	} else if err != nil {
+		return err
+	} else if v.data != nil && st.Mode().IsRegular() {
+		if st.Mode().Perm()&0o222 == 0 {
+			return fmt.Errorf("%s is read-only: %w", path, fs.ErrPermission)
+		}
+		now, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if bytes.Equal(now, v.data) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s changed during the edit; review the file and try again", path)
 }
 
 // Batch writes many files as WriteAtomic does and reaps the temp files
@@ -164,7 +307,7 @@ type Batch struct{ written []string }
 
 // WriteAtomic writes path as WriteAtomic does, leaving the reaping to Reap.
 func (b *Batch) WriteAtomic(path string, data []byte) error {
-	path, wrote, err := writeAtomic(path, data)
+	path, wrote, err := writeAtomic(path, data, nil)
 	if wrote {
 		b.written = append(b.written, path)
 	}
@@ -183,21 +326,41 @@ func (b *Batch) Reap() {
 // rename puts the written temp file in place; a test stands in for it.
 var rename = steady.Rename
 
-func writeAtomic(path string, data []byte) (string, bool, error) {
-	path, err := Target(path)
-	if err != nil {
-		return path, false, err
-	}
-	if on := filters.Load(); on != nil {
-		for _, f := range *on {
-			data = (*f)(path, data)
+func writeAtomic(path string, data []byte, guard *replacement) (string, bool, error) {
+	var err error
+	if guard != nil {
+		path = guard.before.target
+	} else {
+		path, err = Target(path)
+		if err != nil {
+			return path, false, err
 		}
 	}
-	data = keepBOM(path, data)
+	if guard == nil || !guard.exact {
+		if on := filters.Load(); on != nil {
+			for _, f := range *on {
+				data = (*f)(path, data)
+			}
+		}
+		data = keepBOM(path, data)
+	}
+	if guard != nil {
+		guard.after = data
+		if guard.after == nil {
+			guard.after = []byte{}
+		}
+		if err := guard.check(path); err != nil {
+			return path, false, err
+		}
+	}
 	// A file that already holds these bytes is left alone: a new mtime
 	// wakes every watcher of it, and a rename swaps the file under an
 	// agent reading it, for nothing (#3870).
-	if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, data) {
+	if guard != nil {
+		if guard.before.data != nil && bytes.Equal(guard.before.data, data) {
+			return path, false, nil
+		}
+	} else if cur, err := os.ReadFile(path); err == nil && bytes.Equal(cur, data) {
 		return path, false, nil
 	}
 	// read again, where a request holds it; a file left alone above keeps
@@ -207,7 +370,7 @@ func writeAtomic(path string, data []byte) (string, bool, error) {
 	if hardLinked(path) {
 		f, err := os.OpenFile(path, os.O_WRONLY, 0)
 		if err == nil {
-			if err := writeInPlace(f, data); err != nil {
+			if err := writeInPlace(f, data, guard); err != nil {
 				return path, false, err
 			}
 			return path, true, nil
@@ -216,11 +379,14 @@ func writeAtomic(path string, data []byte) (string, bool, error) {
 		// on Windows) is renamed over as before hard links were written in
 		// place, which splits this name from the others; opened first, so
 		// nothing is made beside it on the way.
-		if !errors.Is(err, fs.ErrPermission) {
+		if guard != nil || !errors.Is(err, fs.ErrPermission) {
 			return path, false, err
 		}
 	}
-	mode := fs.FileMode(0o644)
+	mode, dirMode := fs.FileMode(0o644), fs.FileMode(0o755)
+	if guard != nil {
+		mode, dirMode = 0o600, 0o700
+	}
 	st, statErr := os.Stat(path)
 	if statErr == nil {
 		mode = st.Mode().Perm()
@@ -233,7 +399,7 @@ func writeAtomic(path string, data []byte) (string, bool, error) {
 			return path, false, err
 		}
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return path, false, err
 	}
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
@@ -266,6 +432,10 @@ func writeAtomic(path string, data []byte) (string, bool, error) {
 		cleanup()
 		return path, false, err
 	}
+	if err := guard.check(path); err != nil {
+		cleanup()
+		return path, false, err
+	}
 	if err := rename(tmpName, path); err != nil {
 		cleanup()
 		// A file bind mount cannot be replaced by rename (#8820). Keep the
@@ -275,7 +445,7 @@ func writeAtomic(path string, data []byte) (string, bool, error) {
 			if err != nil {
 				return path, false, err
 			}
-			if err := writeInPlace(f, data); err != nil {
+			if err := writeInPlace(f, data, guard); err != nil {
 				return path, false, err
 			}
 			return path, true, nil
@@ -299,7 +469,7 @@ func writeAtomic(path string, data []byte) (string, bool, error) {
 // leaves the whole new text in that temp file, and a write that fails part
 // way keeps it there and names it in the error. The file keeps its mode,
 // its owner and all its names.
-func writeInPlace(f *os.File, data []byte) error {
+func writeInPlace(f *os.File, data []byte, guard *replacement) error {
 	path := f.Name()
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
 	if err != nil {
@@ -314,6 +484,11 @@ func writeInPlace(f *os.File, data []byte) error {
 		err = e
 	}
 	if err != nil {
+		f.Close()
+		_ = os.Remove(tmp.Name())
+		return err
+	}
+	if err := guard.check(path); err != nil {
 		f.Close()
 		_ = os.Remove(tmp.Name())
 		return err

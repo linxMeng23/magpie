@@ -46,6 +46,7 @@ package agent
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,15 +134,16 @@ func openClawPaths(at place) (dir, path string) {
 	return dir, path
 }
 
-// openClawRead is openclaw.json as JSON with its comments blanked out, nil
-// for a missing file; one that isn't JSON (JSON5's bare keys) is an error,
-// never taken as empty.
-func openClawRead(path string) ([]byte, error) {
-	b, err := edit.Read(path)
+// openClawRead keeps the exact bytes behind an edit, including a BOM and
+// the distinction between an absent and an empty file. The parsed copy
+// has comments blanked out; unsupported JSON5 is never taken as empty.
+func openClawRead(path string) (edit.Revision, gjson.Result, error) {
+	rev, err := edit.ReadRevision(path)
 	if err != nil {
-		return nil, err
+		return rev, gjson.Result{}, err
 	}
-	return openClawPlain(path, b)
+	plain, err := openClawPlain(path, edit.TrimBOM(rev.Bytes()))
+	return rev, gjson.ParseBytes(plain), err
 }
 
 // openClawLook is openClawRead for a look that writes nothing (the
@@ -310,8 +312,18 @@ type openClawWas struct {
 	Made []string `json:"made,omitempty"`
 	// Added is the ref this config gained from a successful pick, never a pre-existing choice.
 	Added string `json:"added,omitempty"`
+	// Primary is the digest of the primary ref last selected through magpie.
+	Primary string `json:"primary,omitempty"`
+	// Pending marks a first pick whose final write has not succeeded.
+	Pending bool `json:"pending,omitempty"`
+	// Empty stores only the whitespace of a pre-existing blank file.
+	Empty *string `json:"empty,omitempty"`
 	// File: the file wasn't there before magpie
 	File bool `json:"file,omitempty"`
+}
+
+func openClawDigest(ref string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(ref)))
 }
 
 // editRefs works on the same bytes PatchJSON will change. An old stash
@@ -409,48 +421,75 @@ func openClawAt(at place) *Agent {
 		return gjson.ParseBytes(s)
 	}
 	ours := func(c gjson.Result) bool { return prefixed(openClawPrimary(c.Get(openClawModel))) }
-	// patch applies sets and deletes to the file as it is, in one write
-	patch := func(set []edit.KV, del []string, was *openClawWas, pick string) error {
-		raw, err := edit.Read(path)
-		if err != nil {
-			return err
-		}
+	rollbackBlocked := errors.New("could not restore OpenClaw config; review the file before retrying")
+	// Make the entire edit (including trimming) in memory. A failed stash
+	// update can undo only the bytes we wrote, never a later external edit.
+	patch := func(rev edit.Revision, c gjson.Result, set []edit.KV, del []string, was *openClawWas, pick string, finish func() error) error {
 		if was != nil {
-			plain, err := openClawPlain(path, raw)
-			if err != nil {
-				return err
-			}
-			set, del = was.editRefs(gjson.GetBytes(plain, openClawModels), pick, set, del)
+			set, del = was.editRefs(c.Get(openClawModels), pick, set, del)
 		}
+		raw := rev.Bytes()
 		out, err := edit.PatchJSON(raw, set, del)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
+		if was != nil && pick == "" {
+			// Remove only empty containers we made, deepest first.
+			remaining := func() gjson.Result {
+				return gjson.ParseBytes(jsonc.ToJSON(edit.TrimBOM(out)))
+			}
+			for i := len(was.Made) - 1; i >= 0; i-- {
+				k := was.Made[i]
+				if strings.HasSuffix(k, "[]") {
+					continue
+				}
+				if r := remaining().Get(k); r.IsObject() && len(r.Map()) == 0 {
+					out, err = edit.PatchJSON(out, nil, []string{k})
+					if err != nil {
+						return fmt.Errorf("%s: %w", path, err)
+					}
+				}
+			}
+			if r := remaining(); r.IsObject() && len(r.Map()) == 0 {
+				if was.File {
+					out = nil
+				} else if was.Empty != nil && len(bytes.TrimSpace(edit.TrimBOM([]byte(*was.Empty)))) == 0 {
+					out = []byte(*was.Empty)
+				}
+			}
+		}
 		made := false
 		if raw == nil {
-			// OpenClaw keeps its folder to its user (io.write.ts), and the
-			// file holds keys
-			_, err := os.Stat(filepath.Dir(path))
-			made = errors.Is(err, fs.ErrNotExist)
+			_, statErr := os.Stat(filepath.Dir(path))
+			made = errors.Is(statErr, fs.ErrNotExist)
 			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 				return err
 			}
-			if err := os.WriteFile(path, nil, 0o600); err != nil {
-				return err
-			}
 		}
-		if err := edit.WriteAtomic(path, out); err != nil {
+		written, err := rev.ReplaceIfUnchanged(out)
+		if err != nil {
 			return err
 		}
-		// in a distro a file written through \\wsl.localhost comes out
-		// 0644, a folder 0755, whatever magpie asks for; OpenClaw writes
-		// them 0600 and 0700, and its security audit calls a config others
-		// can read critical
-		if at.chmod != nil {
+		// The WSL share ignores mode bits on creation.
+		if at.chmod != nil && out != nil {
 			if made {
-				at.chmod(filepath.Dir(path))
+				err = at.chmod(filepath.Dir(path))
 			}
-			return at.chmod(path)
+			if err == nil {
+				err = at.chmod(path)
+			}
+		}
+		if err == nil && finish != nil {
+			err = finish()
+		}
+		if err != nil {
+			if undo := written.Restore(rev); undo != nil {
+				return errors.Join(err, rollbackBlocked, undo)
+			}
+			if at.chmod != nil && raw != nil {
+				return errors.Join(err, at.chmod(path))
+			}
+			return err
 		}
 		return nil
 	}
@@ -495,23 +534,21 @@ func openClawAt(at place) *Agent {
 	// unwire takes magpie's provider out, and OpenClaw back to the model it
 	// ran on before — when it still runs on magpie's: a pick the user made
 	// since is theirs and stands. own, if given, is the model to run on.
-	unwire := func(own string) (err error) {
-		s, err := openClawRead(path)
-		if err != nil {
-			return err
-		}
-		c := gjson.ParseBytes(s)
+	unwire := func(rev edit.Revision, c gjson.Result, own string) error {
 		saved, was, err := load()
 		if err != nil {
 			return err
 		}
-		// Keep the originals through the last trim or chmod. If removing
-		// them fails, the surrounding atomic edit restores the config.
-		defer func() {
-			if err == nil {
-				err = replace(saved, record{})
+		// A different magpie/ ref may have been selected in OpenClaw. Don't
+		// restore over that choice or remove the provider it still needs.
+		if own == "" && ours(c) {
+			primary := openClawPrimary(c.Get(openClawModel))
+			// Before the digest, Added alone can prove the last pick. Model
+			// records the original, not what magpie subsequently wrote.
+			if was.Primary == "" && was.Added != primary || was.Primary != "" && was.Primary != openClawDigest(primary) {
+				return fmt.Errorf("OpenClaw's %s changed or has no matching record; review the model and pick the one you want before disconnecting", openClawModel)
 			}
-		}()
+		}
 		var set []edit.KV
 		del := []string{openClawProvider}
 		m := c.Get(openClawModel)
@@ -556,51 +593,26 @@ func openClawAt(at place) *Agent {
 				set = append(set, edit.KV{Path: path, Value: list})
 			}
 		}
-		if err := patch(set, del, &was, ""); err != nil {
-			return err
-		}
-		// the objects magpie made, where nothing else is in them now,
-		// deepest first; and the file, where magpie made it and it is
-		// left empty
-		trimmed := false
-		for i := len(was.Made) - 1; i >= 0; i-- {
-			k := was.Made[i]
-			if strings.HasSuffix(k, "[]") {
-				continue
-			}
-			if r := read().Get(k); r.IsObject() && len(r.Map()) == 0 {
-				if err := edit.DelJSON(path, k); err != nil {
-					return err
-				}
-				trimmed = true
-			}
-		}
-		if was.File {
-			if r := read(); r.IsObject() && len(r.Map()) == 0 {
-				return os.Remove(path)
-			}
-		}
-		// written again through \\wsl.localhost, 0644 like patch's
-		if trimmed && at.chmod != nil {
-			return at.chmod(path)
-		}
-		return nil
+		return patch(rev, c, set, del, &was, "", func() error { return replace(saved, record{}) })
 	}
 	// connect makes model, one of magpie's, the primary, stashing what was
 	// there first
-	connect := func(model string) error {
-		s, err := openClawRead(path)
-		if err != nil {
-			return err
-		}
-		c := gjson.ParseBytes(s)
+	connect := func(rev edit.Revision, c gjson.Result, model string) error {
 		saved, was, err := load()
 		if err != nil {
 			return err
 		}
-		if saved.model == "" && !ours(c) {
+		// A failed first pick may leave the staged original in place.
+		// Keep it if still on magpie, but prefer a later native pick.
+		first := saved.model == "" || was.Pending
+		if first && !ours(c) {
 			m := c.Get(openClawModel)
-			was = openClawWas{Had: m.Exists(), File: s == nil}
+			raw := rev.Bytes()
+			was = openClawWas{Had: m.Exists(), File: raw == nil}
+			if raw != nil && !c.Exists() {
+				s := string(raw)
+				was.Empty = &s
+			}
 			if m.Exists() {
 				was.Model = json.RawMessage(m.Raw)
 			}
@@ -616,34 +628,39 @@ func openClawAt(at place) *Agent {
 		// Protect the original before the first write. Only a successful
 		// pick owns its ref; a failed attempt must not own a later native pick.
 		staged := saved
-		if saved.model == "" {
+		if first {
+			was.Pending = true
 			b, _ := json.Marshal(was)
+			was.Pending = false
 			staged.model = string(b)
 			if err := replace(saved, staged); err != nil {
 				return err
 			}
 		}
-		if err = patch(set, nil, &was, magpieID+"/"+model); err == nil {
+		ref := magpieID + "/" + model
+		was.Primary = openClawDigest(ref)
+		err = patch(rev, c, set, nil, &was, ref, func() error {
 			b, _ := json.Marshal(was)
 			next.model = string(b)
-			err = replace(staged, next)
-		}
-		if err != nil {
+			return replace(staged, next)
+		})
+		// Do not discard the only copy of the original if the config
+		// was written but could not be put back.
+		if err != nil && !errors.Is(err, rollbackBlocked) {
 			return errors.Join(err, replace(staged, saved))
 		}
-		return nil
+		return err
 	}
-	a := atomic(&Agent{
+	a := &Agent{
 		ID: "openclaw", Name: "OpenClaw", Icon: "openclaw", Spelled: prefixed,
 		Bin: "openclaw", Dir: dir, Path: path,
 		Notice:   func() string { return noticeOpenClaw.String() },
 		ListOnly: true,
 		Sync: func() error {
-			s, err := openClawRead(path)
+			rev, c, err := openClawRead(path)
 			if err != nil {
 				return err
 			}
-			c := gjson.ParseBytes(s)
 			if !c.Get(openClawProvider).Exists() {
 				return nil
 			}
@@ -662,9 +679,7 @@ func openClawAt(at place) *Agent {
 				next.model = string(b)
 			}
 			if len(set) != 0 {
-				if err := patch(set, nil, nil, ""); err != nil {
-					return err
-				}
+				return patch(rev, c, set, nil, nil, "", func() error { return replace(saved, next) })
 			}
 			return replace(saved, next)
 		},
@@ -693,31 +708,30 @@ func openClawAt(at place) *Agent {
 			Key: "model", Label: "model",
 			Get: func() string { return openClawPrimary(read().Get(openClawModel)) },
 			Set: func(v string) error {
-				s, err := openClawRead(path)
+				rev, c, err := openClawRead(path)
 				if err != nil {
 					return err
 				}
-				c := gjson.ParseBytes(s)
 				if ref, ok := strings.CutPrefix(v, magpieID+"/"); ok && isMagpie(ref) {
-					return connect(ref)
+					return connect(rev, c, ref)
 				}
 				if c.Get(openClawProvider).Exists() || ours(c) {
-					return unwire(v)
+					return unwire(rev, c, v)
 				}
 				if v == "" {
 					return nil
 				}
 				if m := c.Get(openClawModel); m.IsObject() {
-					return patch([]edit.KV{{Path: openClawModel + ".primary", Value: v}}, nil, nil, "")
+					return patch(rev, c, []edit.KV{{Path: openClawModel + ".primary", Value: v}}, nil, nil, "", nil)
 				}
-				return patch([]edit.KV{{Path: openClawModel, Value: v}}, nil, nil, "")
+				return patch(rev, c, []edit.KV{{Path: openClawModel, Value: v}}, nil, nil, "", nil)
 			},
 			Options: func(cur map[string]string) []Option {
 				return withVia(openClawOwn(keyWas, cur["model"]), "openclaw", magpieID+"/")
 			},
 		}},
-	}, path)
-	// Lock before atomic takes its snapshot and through any rollback.
+	}
+	// Lock before reading the snapshot and through any rollback.
 	// Otherwise a losing concurrent pick can roll a winning one back.
 	// The lock lives with the stash, never in OpenClaw's directory.
 	if !isGenKey(keyWas) {

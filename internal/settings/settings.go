@@ -415,6 +415,14 @@ type Settings struct {
 	// without a good certificate is refused. This computer's own
 	// (KeepOwn), as LAN is.
 	MTLS bool `json:"mtls,omitempty"`
+	// Tunnels answers a tunnel or proxy on this computer (cloudflared,
+	// Tailscale Funnel, ngrok) with a gateway key while LAN is off
+	// (ZhenZhi on Discord, a cloud agent through a Cloudflare Tunnel): a
+	// request on loopback that carries a forwarding header is asked for an
+	// enabled gateway key, as one from the local network is, instead of
+	// refused, and the gateway still listens on loopback alone. This
+	// computer's own (KeepOwn), as LAN is.
+	Tunnels bool `json:"tunnels,omitempty"`
 	// HTTPS serves the gateway and magpie web's page to other computers
 	// over https:// (zhangly1 on X: Claude on another computer on the LAN
 	// needed https), with the certificate imported in Settings (kept in
@@ -1240,6 +1248,11 @@ type Settings struct {
 	// CLI (originator codex_cli_rs), "desktop" the Codex app (originator
 	// "Codex Desktop"), each with the User-Agent that client sends.
 	CodexClient string `json:"codexClient,omitempty"`
+	// OrcaCodexAsTUI sends the Codex Orca runs under the name the Codex
+	// TUI gives itself (ALL on Discord): its originator orca_desktop, and
+	// the User-Agent's client name, go upstream as codex-tui. Off, they go
+	// as Orca's Codex sent them. Set in Orca's Agents row, under Advanced.
+	OrcaCodexAsTUI bool `json:"orcaCodexAsTUI,omitempty"`
 	// CodexOpen is what Codex opens in from its Agents row menu
 	// (Yink88564391 on X): "app" the Codex desktop app, "terminal" the CLI
 	// in a terminal. "" is the app where one is installed, else the
@@ -2442,6 +2455,7 @@ func (s *Settings) KeepOwn(cur Settings) {
 	s.QuotaReads, s.QuotaEvery = cur.QuotaReads, cur.QuotaEvery
 	s.NoAccountDiscovery = cur.NoAccountDiscovery
 	s.LAN, s.AllowIPs, s.MTLS, s.HTTPS = cur.LAN, cur.AllowIPs, cur.MTLS, cur.HTTPS
+	s.Tunnels = cur.Tunnels
 	s.DesktopGateway = cur.DesktopGateway // an address of this computer
 	s.RouterNote, s.RouterAllTools, s.RouterNoCode = cur.RouterNote, cur.RouterAllTools, cur.RouterNoCode
 	s.MCPTelemetry = cur.MCPTelemetry
@@ -3020,6 +3034,18 @@ func SetMTLS(on bool) error {
 		return err
 	}
 	s.MTLS = on
+	return save(s, false)
+}
+
+// SetTunnels sets Tunnels alone, from what the file holds now. A settings
+// file that can't be read is left as it is, with the error.
+func SetTunnels(on bool) error {
+	defer lockFile()()
+	s, err := loadChecked()
+	if err != nil {
+		return err
+	}
+	s.Tunnels = on
 	return save(s, false)
 }
 

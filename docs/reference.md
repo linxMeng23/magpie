@@ -1032,13 +1032,22 @@ A request that reaches loopback through a proxy or tunnel on this computer
 HTTP proxy, Caddy, nginx) is someone else's, and is answered as one from
 another machine (#1022): it carries a forwarding header (`Forwarded`,
 `X-Forwarded-For`, `X-Real-IP`, `Cf-Connecting-IP`, `True-Client-IP`,
-`Tailscale-User-Login`), which no agent sends. Without sharing it is refused;
-with sharing, or a `MAGPIE_ADDR` on the network, it needs an enabled gateway
-key, as from the network. This
+`Tailscale-User-Login`, or a tunnel's own mark: `Cf-Ray`, `Cdn-Loop`,
+`Tailscale-Funnel-Request`, `X-Forwarded-Host`, `Via`), which no agent sends. Without sharing it is refused;
+with sharing, a `MAGPIE_ADDR` on the network, or **Settings → Network and
+sharing → Advanced → Answer tunnels on this computer** on, it needs an
+enabled gateway key, as from the network. This
 covers every route: the model APIs, quotas, MCP sign-ins. To serve magpie
-through a Cloudflare Tunnel, turn on **Settings → Network and sharing → Share on local network**,
-add a gateway key for each client, point the tunnel's service at
-`http://127.0.0.1:3425`, and give clients the tunnel's address with that key.
+through a Cloudflare Tunnel (a named one or a quick
+`cloudflared tunnel --url http://127.0.0.1:3425`), Tailscale Funnel or
+ngrok, to a cloud agent for instance, turn on **Answer tunnels on this
+computer** (`magpie lan tunnels on`), add a gateway key for each client,
+point the tunnel's service at `http://127.0.0.1:3425`, and give clients the
+tunnel's address with that key. The gateway keeps listening on loopback
+alone, so other computers on the network still don't reach it; **Share on
+local network** answers tunnels too, and opens it to them. A tunnel to
+`magpie web`'s page port still needs sharing on: that port may listen on
+the network, and passes on whoever reached it with an `X-Forwarded-For`.
 A tunnel that forwards bare TCP (frp's `tcp`, `ssh -R`, socat) adds no header
 and can't be told from an agent here: point it at this computer's LAN
 address with sharing on, not at loopback. A proxy here that signs its

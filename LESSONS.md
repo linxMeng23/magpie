@@ -170,9 +170,19 @@ content before you rest an account.**
   models were capped too (531dc0aa).
 - 71d2da1f priced Anthropic's 1-hour cache write onto OpenAI models
   (3a30ac87).
+- 46e8212f92 (12-13, v0.1.6350) fixed Antigravity's output figure inside
+  provider.OutputWithin, which every caller shares. A Messages request
+  with no max_tokens was then asked for a quarter of the model's output,
+  OpenRouter's clamp dropped, and dsh, Ante, OpenBot, Kimi, Reasonix and
+  ZCode lost their own rules. It ran "the changed tests" and left the
+  full suite to CI, which went red on five jobs. v0.1.6350 to v0.1.6356
+  shipped it until 6a9b0c266c moved the rule into Antigravity's own list
+  (v0.1.6357).
 - Check the claim about the vendor's behaviour against its source or docs.
   Add a test that another vendor's model is unchanged.
-- Seen 1× (2026-10-05).
+- Before changing a shared helper for one vendor, `grep` its callers and
+  run their packages' tests, not only the tests that changed.
+- Seen 2× (2026-10-05, 2026-12-13).
 
 **A restriction covers every route that reaches the thing it guards.**
 - 46f03154 (#882) held keys to some models. count_tokens and System One's
@@ -1065,7 +1075,17 @@ too.**
 - Reproduce it with the order that fails (the files before it, by
   -run), find the state, then ask what a user's process holds after the
   same calls. Clearing the state in the test alone hides the bug.
-- Seen 1× (2026-12-04).
+- #9470 (12-13): TestReadingKeepsARefusalsRest was red on CI and in the
+  gateway's neighbour run, green alone. Its waitUsed(100) polled
+  Allowances until it said 100, and an earlier test had left 100 there,
+  so it returned before its own reading came back. That reading then
+  saw the next value (80) and weighed it against the 0% another test
+  had left in usedCache.seen, so no renewal was told. c28187541a waits
+  through ReadUsageNow for a reading begun after the ask. A wait helper
+  waits for the event it starts, never for a value: leftover state can
+  already match it. Found by logging the cache's reads in the failing
+  run, not by rerunning.
+- Seen 2× (2026-12-04, 2026-12-13).
 
 **A fake or child process a test starts ends when the test does**, and
 **a timing test leaves room on both sides**, are in the code standards
