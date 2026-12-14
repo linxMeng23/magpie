@@ -2390,7 +2390,7 @@ function routingPage(part) {
   let sets = [];            // the account sets on the stage, in the order they came
   const playing = new Map(); // the routes being played → the gen playing each
   let rp = null;            // a replay playing: see replay
-  let day = "", days = [], past = [], pastCut = false; // a kept day looked at ("" for live), the days kept, its routes
+  let day = "", days = [], past = [], pastCut = false, pastIncomplete = false; // a kept day looked at ("" for live), the days kept, its routes
   let tallies = null; // today's counts per account or key, from the history read (#3351); live only
   const src = () => rp ? rp.routes : routes; // the routes the stage plays from
   // LINGER is how long an agent's last request on a route stays on the
@@ -5380,7 +5380,7 @@ function routingPage(part) {
       const res = await got.json();
       days = res.days || [];
       noteAccounts(res.routes);
-      if (d && d === day) { past = (res.routes || []).map(whole); pastCut = !!res.cut; }
+      if (d && d === day) { past = (res.routes || []).map(whole); pastCut = !!res.cut; pastIncomplete = !!res.incomplete; }
       else if (!d) { tallies = res.tallies || null; actsFold = { rs: [], by: null }; } // the fold memo holds the pre-tallies list: drop it, the next fold seeds from the day (#3351)
     } catch {}
     renderHist(); // shown once there are days, though none are live
@@ -5389,6 +5389,7 @@ function routingPage(part) {
     if (rp) endReplay(true);
     day = d;
     past = [];
+    pastCut = pastIncomplete = false;
     if (d) await loadDays(d);
     pinned = null;
     followListed();
@@ -5675,7 +5676,7 @@ function routingPage(part) {
     setText(reqLabel, t("Requests"));
     setText(replayAll, t("Replay them all"));
     replayAll.hidden = !(rs.filter((r) => r.done).length > 1 && !rp);
-    setText(reqNote, day ? t(pastCut ? "the last {n} of {day}" : "{n} on {day}", { n: rs.length, day: dayName(day) })
+    setText(reqNote, day ? t(pastIncomplete ? "{n} on {day} (incomplete)" : pastCut ? "the last {n} of {day}" : "{n} on {day}", { n: rs.length, day: dayName(day) })
       : t("the last {n} the gateway keeps", { n: rs.length }));
     renderDays();
     const by = groupBy === "key" && !callerKeys.length ? "request" : groupBy;
@@ -5696,7 +5697,8 @@ function routingPage(part) {
     hist.classList.toggle("solo", none);
     if (none) {
       const p = el("div", "empty-state");
-      p.append(el("b", "", purpose.length ? t("No requests match these filters.") : day ? t("Nothing on {day}", { day: dayName(day) }) : t("No requests since magpie started")),
+      if (day && pastIncomplete) p.append(el("b", "", reqNote.textContent));
+      else p.append(el("b", "", purpose.length ? t("No requests match these filters.") : day ? t("Nothing on {day}", { day: dayName(day) }) : t("No requests since magpie started")),
         t("Each request an agent sends through magpie shows up here: who answered it, why, and each try."));
       if (!day && days.length) p.append(" " + t("Earlier ones are kept by day, in the bar above."));
       reqs.replaceChildren(p);
