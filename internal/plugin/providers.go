@@ -403,10 +403,13 @@ type Account struct {
 	Hint string `json:"hint,omitempty"`
 	// Models are the ids of the provider's models this account has, when
 	// the provider has more than one account; none, it has them all.
-	Models    []string `json:"models,omitempty"`
-	ListKept  bool     `json:"-"` // the last good list, kept as Provider.ListKept says
-	FellBack  bool     `json:"fellBack,omitempty"`
-	ListError string   `json:"listError,omitempty"`
+	Models   []string `json:"models,omitempty"`
+	ListKept bool     `json:"-"` // the last good list, kept as Provider.ListKept says
+	// KeptWhy is the editor's note about this failed attempt. Like
+	// ListKept it neither changes the catalog nor goes to disk.
+	KeptWhy   string `json:"-"`
+	FellBack  bool   `json:"fellBack,omitempty"`
+	ListError string `json:"listError,omitempty"`
 }
 
 var (
@@ -1021,27 +1024,83 @@ func keepListed(ps, last []Provider) []Provider {
 		if !ok {
 			continue
 		}
-		if p.FellBack && !l.FellBack && len(l.Models) > 0 {
+		// Only keep the whole list when its owners still match. A
+		// dropped account's private models must not return with it.
+		if p.FellBack && !l.FellBack && len(l.Models) > 0 &&
+			(len(p.Accounts) == 0 || slices.EqualFunc(p.Accounts, l.Accounts, sameListAccount)) {
 			ps[i].Models, ps[i].FellBack, ps[i].ListError = l.Models, false, ""
 			ps[i].ListKept = true
-			// the first account's list is the provider's: it is kept with it
-			if len(ps[i].Accounts) > 0 && ps[i].Accounts[0].Models == nil {
+			// The first account reports the provider list when signed in alone.
+			if len(ps[i].Accounts) == 1 && ps[i].Accounts[0].Models == nil {
+				ps[i].Accounts[0].KeptWhy = keptWhy(ps[i].Accounts[0].ListError)
 				ps[i].Accounts[0].FellBack, ps[i].Accounts[0].ListError = false, ""
 			}
 		}
+		// A partial listing can omit models unique to an account that
+		// ran out of time in the queue. Keeping just its ids makes them
+		// unroutable: restore the missing records, but never resurrect
+		// other accounts' delisted models or replace a fresh definition.
+		var old map[string]Account
+		var shown, needed map[string]bool
 		for j, a := range p.Accounts {
 			if !a.FellBack {
 				continue
 			}
-			for _, b := range l.Accounts {
-				if b.Key == a.Key && !b.FellBack && len(b.Models) > 0 {
-					ps[i].Accounts[j].Models, ps[i].Accounts[j].FellBack, ps[i].Accounts[j].ListError = b.Models, false, ""
-					ps[i].Accounts[j].ListKept = true
+			if old == nil {
+				old, shown, needed = make(map[string]Account), make(map[string]bool), make(map[string]bool)
+				for _, b := range l.Accounts {
+					old[b.Key] = b
+				}
+				for _, m := range ps[i].Models {
+					shown[m.ID] = true
+				}
+			}
+			b, ok := old[a.Key]
+			if !ok || b.FellBack || !sameListAccount(a, b) {
+				continue
+			}
+			ids := b.Models
+			if len(ids) == 0 && len(l.Accounts) == 1 && !l.FellBack && len(p.Accounts) > 1 {
+				for _, m := range l.Models {
+					ids = append(ids, m.ID)
+				}
+			}
+			// Neither a reused slot nor a four-character key hint
+			// identifies an owner. Never introduce old records in a
+			// partial listing on behalf of an anonymous account.
+			if len(ids) == 0 || (a.AccountID == "" && slices.ContainsFunc(ids, func(id string) bool { return !shown[id] })) {
+				continue
+			}
+			ps[i].Accounts[j].Models, ps[i].Accounts[j].FellBack, ps[i].Accounts[j].ListError = ids, false, ""
+			ps[i].Accounts[j].ListKept = true
+			ps[i].Accounts[j].KeptWhy = keptWhy(a.ListError)
+			for _, id := range ids {
+				if !shown[id] {
+					needed[id] = true
+				}
+			}
+		}
+		if len(needed) > 0 && !ps[i].ListKept {
+			for _, m := range l.Models {
+				if needed[m.ID] {
+					ps[i].Models = append(ps[i].Models, m)
+					delete(needed, m.ID)
 				}
 			}
 		}
 	}
 	return ps
+}
+
+func sameListAccount(a, b Account) bool {
+	return a.Key == b.Key && a.Type == b.Type && a.AccountID == b.AccountID && a.Hint == b.Hint
+}
+
+func keptWhy(why string) string {
+	if why == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s (refresh failed at %s; using the last good list)", why, time.Now().UTC().Format(time.RFC3339))
 }
 
 // keepQuiet is p, a row the listing asked nothing (Quiet), with the
@@ -1056,6 +1115,7 @@ func keepQuiet(p, l Provider) Provider {
 		for _, b := range l.Accounts {
 			if b.Key == a.Key {
 				p.Accounts[j].Models, p.Accounts[j].FellBack, p.Accounts[j].ListError = b.Models, b.FellBack, b.ListError
+				p.Accounts[j].KeptWhy = b.KeptWhy
 			}
 		}
 	}
@@ -1316,6 +1376,7 @@ func Cached() []Provider {
 			for _, w := range was {
 				if w.Key == a.Key {
 					p.Accounts[i].Models, p.Accounts[i].FellBack, p.Accounts[i].ListError = w.Models, w.FellBack, w.ListError
+					p.Accounts[i].KeptWhy = w.KeptWhy
 				}
 			}
 		}

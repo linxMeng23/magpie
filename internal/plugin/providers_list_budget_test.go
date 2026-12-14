@@ -25,6 +25,7 @@ import (
 // timing them: a caller budget 1.5s over one hook's 3s was spent by a slow
 // host on a busy macOS runner (#8420).
 func TestProviderListCoversAccountsSideBySide(t *testing.T) {
+	listMemoryForTest(t, 0) // normal-memory mode; a small container deliberately serializes reads
 	sandbox(t)
 	oldList := pluginListWait
 	pluginListWait = 10 * time.Second
