@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/yetone/magpie/internal/catalog"
+	"github.com/yetone/magpie/internal/edit"
+	"github.com/yetone/magpie/internal/filelock"
 	"github.com/yetone/magpie/internal/provider"
 )
 
@@ -254,6 +256,203 @@ func TestOpenClaw(t *testing.T) {
 	}
 	if a.Wired() {
 		t.Fatal("still wired")
+	}
+}
+
+// The next two regressions are from ManTouMT's fix for #9947 (9055bf093a).
+func TestOpenClawKeepsExistingModels(t *testing.T) {
+	const existing = "magpie/kimi/k2"
+	const added = "magpie/kimi/k2.5-vision"
+	home, path := openClawHomeWith(t, `{"agents":{"defaults":{"model":"native/start","models":{
+		"magpie/kimi/k2": {}, "magpie/other/chat": {"alias":"Chat"}
+	}}}}`)
+	models := func() any {
+		return openClawAt_(openClawParse(t, path), "agents", "defaults", "models")
+	}
+	before := models()
+	for _, ref := range []string{added, existing, added, added} {
+		if err := openClaw(home).Pick("model", ref); err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]any{existing: map[string]any{}, "magpie/other/chat": map[string]any{"alias": "Chat"}}
+		if ref == added {
+			want[added] = map[string]any{}
+		}
+		if got := models(); !reflect.DeepEqual(got, want) {
+			t.Errorf("after picking %s: got %v, want %v", ref, got, want)
+		}
+	}
+	if err := openClaw(home).Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if got := models(); !reflect.DeepEqual(got, before) {
+		t.Errorf("after disconnect: got %v, want %v", got, before)
+	}
+}
+
+// Picking an existing ref doesn't make it magpie's, even when it has no alias.
+func TestOpenClawDisconnectKeepsPickedModel(t *testing.T) {
+	home, path := openClawHomeWith(t, `{"agents":{"defaults":{"model":"native/start","models":{"magpie/kimi/k2":{}}}}}`)
+	before := openClawParse(t, path)
+	if err := openClaw(home).Pick("model", "magpie/kimi/k2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := openClaw(home).Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if got := openClawParse(t, path); !reflect.DeepEqual(got, before) {
+		t.Errorf("after disconnect: got %v, want %v", got, before)
+	}
+}
+
+// A failed pick never created its ref. If the user then adds that ref,
+// Disconnect must leave it alone and remove the one that WAS added.
+func TestOpenClawFailedSwitchKeepsOwnership(t *testing.T) {
+	home, path := openClawHomeWith(t, `{"agents":{"defaults":{"model":"native/start","models":{}}}}`)
+	a := openClaw(home)
+	if err := a.Pick("model", "magpie/kimi/k2"); err != nil {
+		t.Fatal(err)
+	}
+	injected, err := failRestoreOnce(t, path, "magpie/kimi/k2.5-vision", func() error {
+		return a.Pick("model", "magpie/kimi/k2.5-vision")
+	})
+	if !injected || err == nil {
+		t.Fatalf("failed switch: injected=%v, err=%v", injected, err)
+	}
+	if err := edit.SetJSON(path, edit.KV{Path: openClawModels + `.magpie/kimi/k2\.5-vision`, Value: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := openClaw(home).Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"magpie/kimi/k2.5-vision": map[string]any{}}
+	if got := openClawAt_(openClawParse(t, path), "agents", "defaults", "models"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after failed switch, manual addition and disconnect: got %v, want %v", got, want)
+	}
+}
+
+func TestOpenClawFailedDisconnectCanRetry(t *testing.T) {
+	home, path := openClawHomeWith(t, `{"agents":{"defaults":{"model":"native/start","models":{}}}}`)
+	a := openClaw(home)
+	before := openClawParse(t, path)
+	if err := a.Pick("model", "magpie/kimi/k2"); err != nil {
+		t.Fatal(err)
+	}
+	injected, err := failRestoreOnce(t, path, "native/start", a.Disconnect)
+	if !injected || err == nil {
+		t.Fatalf("failed disconnect: injected=%v, err=%v", injected, err)
+	}
+	stashHolds(t, "native/start", "magpie/kimi/k2")
+	for range 2 {
+		if err := openClaw(home).Disconnect(); err != nil {
+			t.Fatal(err)
+		}
+		if got := openClawParse(t, path); !reflect.DeepEqual(got, before) {
+			t.Fatalf("retry: got %v, want %v", got, before)
+		}
+	}
+}
+
+func TestOpenClawKeepsEditedRef(t *testing.T) {
+	home, path := openClawHomeWith(t, `{"agents":{"defaults":{"model":"native/start","models":{}}}}`)
+	a := openClaw(home)
+	if err := a.Pick("model", "magpie/kimi/k2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := edit.SetJSON(path, edit.KV{Path: openClawModels + ".magpie/kimi/k2.alias", Value: "My Kimi"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Pick("model", "magpie/kimi/k2.5-vision"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Disconnect(); err != nil {
+		t.Fatal(err)
+	}
+	if got := openClawAt_(openClawParse(t, path), "agents", "defaults", "models", "magpie/kimi/k2", "alias"); got != "My Kimi" {
+		t.Fatalf("alias: got %v", got)
+	}
+}
+
+// Hold one write between its snapshot and its commit. Another adapter
+// for the same file must not commit there and be undone by a stale rollback.
+func TestOpenClawOverlappingPicks(t *testing.T) {
+	home, path := openClawHomeWith(t, `{"agents":{"defaults":{"model":"native/start","models":{}}}}`)
+	first, second := openClaw(home).Field("model"), openClaw(home).Field("model")
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entered bool
+	var other error
+	err = edit.Filtered(func(p string, data []byte) []byte {
+		if p == real && !entered {
+			entered = true
+			// A zero-wait probe also shortens the next wait on a busy lock.
+			unlock, _ := filelock.Lock(stashPath()+".openclaw.lock", 0)
+			unlock()
+			other = second.Set("magpie/kimi/k2")
+		}
+		return data
+	}, func() error { return first.Set("magpie/kimi/k2.5-vision") })
+	if !entered || other == nil || err != nil || first.Get() != "magpie/kimi/k2.5-vision" {
+		t.Fatalf("overlapping picks: entered=%v first=%v second=%v model=%q", entered, err, other, first.Get())
+	}
+	if err := second.Set("magpie/kimi/k2"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"magpie/kimi/k2": map[string]any{}}
+	if got := openClawAt_(openClawParse(t, path), "agents", "defaults", "models"); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after retry: got %v, want %v", got, want)
+	}
+}
+
+func TestOpenClawFailedForgetRollsBack(t *testing.T) {
+	home, path := openClawHomeWith(t, `{"agents":{"defaults":{"model":"native/start","models":{}}}}`)
+	field := openClaw(home).Field("model")
+	before := openClawParse(t, path)
+	if err := field.Set("magpie/kimi/k2"); err != nil {
+		t.Fatal(err)
+	}
+	wired := openClawParse(t, path)
+	// Exercise the adapter directly so the first stash write is the cleanup,
+	// not Disconnect's separate record of the user's intent.
+	injected, err := failRestoreOnce(t, stashPath(), "{", func() error { return field.Set("") })
+	if !injected || err == nil {
+		t.Fatalf("failed ownership removal: injected=%v err=%v", injected, err)
+	}
+	if got := openClawParse(t, path); !reflect.DeepEqual(got, wired) {
+		t.Fatalf("lost the connected config: %v", got)
+	}
+	stashHolds(t, "native/start", "magpie/kimi/k2")
+	if err := field.Set(""); err != nil {
+		t.Fatal(err)
+	}
+	if got := openClawParse(t, path); !reflect.DeepEqual(got, before) {
+		t.Fatalf("retry: got %v, want %v", got, before)
+	}
+}
+
+func TestOpenClawFailedFirstPickKeepsLaterNativeModel(t *testing.T) {
+	home, path := openClawHomeWith(t, `{"agents":{"defaults":{"model":"native/start","models":{}}}}`)
+	field := openClaw(home).Field("model")
+	injected, err := failRestoreOnce(t, path, "magpie/kimi/k2", func() error { return field.Set("magpie/kimi/k2") })
+	if !injected || err == nil {
+		t.Fatalf("failed first pick: injected=%v err=%v", injected, err)
+	}
+	if err := edit.SetJSON(path, edit.KV{Path: openClawModel, Value: "native/later"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := field.Set("magpie/kimi/k2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := field.Set(""); err != nil {
+		t.Fatal(err)
+	}
+	if got := field.Get(); got != "native/later" {
+		t.Fatalf("restored %q, want native/later", got)
 	}
 }
 
