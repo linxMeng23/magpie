@@ -874,6 +874,16 @@ switch that anyone with the file and the passphrase can use those accounts.
   form says so (`TestMergeSignInsTheLaterRenewedStays`,
   `TestMergeSignInsRemovedOnlyWhenTheOtherSideRemovedIt`,
   `TestApplySignInsKeepsWhatChangedSinceTheMerge`, `sync-signins.test.cjs`).
+- **Ambiguous plugin sign-ins** (#9863): when two entries have the same
+  sync record id on one side, preview, sync and server restore stop before
+  merging that snapshot rather than treating the omission as a sign-out.
+  The error names the side, provider and number of entries, not the account
+  or credentials. Review the accounts or leave that subscription out under
+  **Not synced**. Entries
+  without an account identity still use their own keys: a shared label or
+  credential isn't proof they belong to the same account
+  (`TestSyncSignInsConflict`, `TestSyncSignInsConflictFirstUpload`,
+  `TestSignInsPluginConflicts`).
 - **Left out here** (`Config.SignInsExcept`, provider ids; Ethereal499 on
   X): under the Sign-ins tick, **Not synced** picks subscriptions whose
   sign-ins stay on this computer. [`SignIns.Except`](../../internal/provider/signins_except.go)

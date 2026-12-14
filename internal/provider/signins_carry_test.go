@@ -480,3 +480,53 @@ func TestRestoreSignInsNamesARotatingSignInItLeftOut(t *testing.T) {
 		t.Fatalf("signed in here, still named to sign in to: %v", r.Stay)
 	}
 }
+
+// A matching email is not authority to choose a winner. Count entries
+// per provider without disclosing which account, credential or key it was.
+func TestSignInsPluginConflicts(t *testing.T) {
+	s := &SignIns{Plugins: map[string]json.RawMessage{}}
+	one := json.RawMessage(`{"email":"someone@example.test","key":"secret"}`)
+	other := json.RawMessage(`{"accountId":"other","key":"secret"}`)
+	withoutID := json.RawMessage(`{"name":"shared label","key":"secret"}`)
+	for _, key := range []string{"acme", "acme#two", "acme#three", "zeta", "zeta#two", "factory", "factory#two", "bad@name", "bad@name#two", "different-provider"} {
+		s.Plugins[key] = one
+	}
+	s.Plugins["acme#four"], s.Plugins["acme#five"] = other, other
+	s.Plugins["unnamed#x"], s.Plugins["unnamed#y"] = withoutID, withoutID
+	want := []string{"acme (5)", "unknown provider (2)", "zeta (2)"}
+	if got := s.PluginConflicts(); !slices.Equal(got, want) {
+		t.Fatalf("conflicts = %v, want %v", got, want)
+	}
+	kept, _ := s.Except([]string{"acme", "bad@name", "zeta"})
+	if got := kept.PluginConflicts(); len(got) != 0 {
+		t.Fatalf("unrelated ids, entries without an identity or rotating sign-ins caused conflicts: %v", got)
+	}
+	if got := kept.Hashes(); len(got) != 3 || got["plugin|unnamed#x"] == "" || got["plugin|unnamed#y"] == "" {
+		t.Fatal("unidentified accounts shouldn't be matched by a shared label or credential")
+	}
+}
+
+// Importing the plugin list can change a custom provider's rotating flag
+// after preflight. Its sign-ins stay local, but old server rows must not
+// turn into silent deletions if the flag disappears during a sync.
+func TestSignInsPluginConflictsWithChangingPluginList(t *testing.T) {
+	signIn(t)
+	declaresRotating(t)
+	plugin.UseCached([]plugin.Provider{{ID: "custom", Spec: "@example/opencode-kiro-auth", Rotating: true, Renews: true}})
+	if !rotatingPlugins()["custom"] {
+		t.Fatal("expected a plugin that currently declares rotation")
+	}
+	row := json.RawMessage(`{"accountId":"same","access":"synthetic"}`)
+	writePluginAuth(t, map[string]any{"custom": row, "custom#two": row})
+	here, err := CollectSignIns()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := here.PluginConflicts(); len(got) != 0 {
+		t.Fatalf("locally rotating sign-ins shouldn't be collected: %v", got)
+	}
+	remote := &SignIns{Plugins: map[string]json.RawMessage{"custom": row, "custom#two": row}}
+	if got := remote.PluginConflicts(); !slices.Equal(got, []string{"custom (2)"}) {
+		t.Fatalf("a mutable rotation flag hid a server conflict: %v", got)
+	}
+}

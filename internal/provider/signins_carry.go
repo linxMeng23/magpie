@@ -182,6 +182,47 @@ func credTime(auth json.RawMessage, renewed time.Time) time.Time {
 	return renewed
 }
 
+// PluginConflicts lists the providers with more than one sign-in for the
+// same sync record and how many entries are involved. records omits them,
+// so a sync must check first: missing can mean removed on the other side.
+// Don't expose the record id (often an email) or the key's account suffix.
+func (s *SignIns) PluginConflicts() []string {
+	if s == nil || len(s.Plugins) < 2 {
+		return nil
+	}
+	seen, counts := map[string]int{}, map[string]int{}
+	for k, raw := range s.Plugins {
+		p := plugin.ProviderOf(k)
+		// CollectSignIns already left rotating sign-ins here. In an older
+		// server file, ignore only those known to always rotate: importing
+		// the plugin list can change what the host says before the merge.
+		if slices.Contains(rotatesKnown, p) {
+			continue
+		}
+		id := pluginRecID(k, raw)
+		seen[id]++
+		switch seen[id] {
+		case 1:
+			continue
+		case 2:
+			counts[p] += 2
+		default:
+			counts[p]++
+		}
+	}
+	var out []string
+	for _, p := range slices.Sorted(maps.Keys(counts)) {
+		name := p
+		// A server file may have a malformed provider id. Only show a slug.
+		const safe = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."
+		if p == "" || len(p) > 64 || strings.Trim(p, safe) != "" {
+			name = "unknown provider"
+		}
+		out = append(out, fmt.Sprintf("%s (%d)", name, counts[p]))
+	}
+	return out
+}
+
 // records are s's sign-ins by id. Two of one id (accounts told apart here
 // in a way that doesn't carry) are left out both: neither is put over the
 // other, nor anything here. A plugin whose provider says its refresh
