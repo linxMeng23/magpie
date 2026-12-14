@@ -45,10 +45,10 @@ function dayOf(d, base) {
   });
 }
 
-function serve(lang) {
+function serve(lang, picked = {}) {
   const state = { agents: agentsOf.map((id) => ({ id, name: id[0].toUpperCase() + id.slice(1), path: `/test/${id}`, fields: [] })), profiles: [], settings: { lang, theme: "light" } };
   const days = [{ day: "2026-10-16", requests: N }, { day: "2026-10-15", requests: N }];
-  const hist = { "2026-10-16": dayOf(16, 160000), "2026-10-15": dayOf(15, 150000) };
+  const hist = { "2026-10-16": picked["2026-10-16"] || { routes: dayOf(16, 160000) }, "2026-10-15": picked["2026-10-15"] || { routes: dayOf(15, 150000) } };
   const live = [req(1, Date.now() - 500)];
   return async (route) => {
     const url = new URL(route.request().url());
@@ -66,7 +66,7 @@ function serve(lang) {
     }
     if (url.pathname === "/api/gateway/history") {
       const d = url.searchParams.get("day");
-      return json({ cut: false, days, routes: d ? hist[d] || [] : [] });
+      return json({ cut: false, days, routes: [], ...hist[d] });
     }
     if (url.pathname === "/api/groups") return json({ models: [], groups: [], pools: [] });
     if (url.pathname === "/api/providers") return json({ providers: [], excluded: [], gateway: { running: true, window: true, url: "http://127.0.0.1:3999" } });
@@ -102,6 +102,31 @@ async function scrollTo(page, top) {
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: a partial day is not called the last N or an empty day (#9416)`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(15000);
+    page.setDefaultNavigationTimeout(60000);
+    await page.route("**/*", serve("en", {
+      "2026-10-16": { cut: true, incomplete: true, routes: [req(3, Date.now())] },
+      "2026-10-15": { cut: true, incomplete: true, routes: [] },
+    }));
+    await page.goto("http://magpie.test/?view=routing");
+    const pills = page.locator(".rt-days .rt-day:not(.rt-day-more)");
+    await pills.nth(1).dispatchEvent("click");
+    const note = page.locator(".rt-req-head .note");
+    await note.filter({ hasText: "incomplete" }).waitFor();
+    assert.doesNotMatch(await note.innerText(), /the last/);
+    await pills.nth(2).dispatchEvent("click");
+    const empty = page.locator(".rt-reqs .empty-state");
+    await empty.filter({ hasText: "incomplete" }).waitFor();
+    assert.doesNotMatch(await empty.innerText(), /Nothing on/);
+    await pills.first().dispatchEvent("click");
+    await note.filter({ hasText: "the gateway keeps" }).waitFor();
+    assert.doesNotMatch(await note.innerText(), /incomplete/);
+  });
+
   for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
     for (const width of [1280, 420]) {
       test(`${engine} ${lang} ${width}px: a day of ${N} requests draws the rows in sight, looking as it did with all of them`, async (t) => {

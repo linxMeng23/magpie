@@ -442,13 +442,31 @@ type HistoryDay struct {
 }
 
 // History is the days kept, newest first, and the routes of day, oldest
-// first — its latest historyMax, and whether there were more.
+// first — its latest historyMax, and whether any were left out.
 func History(day string) (days []HistoryDay, routes []Route, cut bool) {
+	days, routes, cut, _ = HistoryWithStatus(day)
+	return
+}
+
+// HistoryWithStatus distinguishes a day cut to its latest requests from a
+// read that missed requests within the window. A day not asked for is
+// counted only: its errors don't make the selected day's list incomplete.
+func HistoryWithStatus(day string) (days []HistoryDay, routes []Route, cut, incomplete bool) {
 	history.mu.Lock()
 	defer history.mu.Unlock()
 	routes = []Route{}
 	if history.counts == nil {
 		history.counts = map[string]counted{}
+	}
+	add := func(line []byte) bool {
+		n := len(routes)
+		if line != nil {
+			routes = appendRoute(routes, line)
+		}
+		if len(routes) == n {
+			incomplete = true // too large to read, or not a complete route
+		}
+		return true
 	}
 	total := 0
 	for _, d := range historyFiles(HistoryDir()) {
@@ -456,9 +474,10 @@ func History(day string) (days []HistoryDay, routes []Route, cut bool) {
 		// changed since it was counted: thirty days gzipped are not read
 		// again at every look; a .jsonl only past what was tallied
 		c, ok := history.counts[d.path]
+		var readErr error
 		if !strings.HasSuffix(d.path, ".gz") {
-			c = tally(d, c)
-			if d.day == day {
+			c, readErr = tally(d, c)
+			if d.day == day && readErr == nil {
 				// the lines before the latest historyMax aren't parsed: a
 				// route is written as it is done, so the file is nearly in
 				// time order, and historySlack more cover one done late
@@ -466,10 +485,7 @@ func History(day string) (days []HistoryDay, routes []Route, cut bool) {
 				if k := len(c.starts) - historyMax - historySlack; k > 0 {
 					from = c.starts[k]
 				}
-				readDayFrom(d.path, from, func(line []byte) bool {
-					routes = appendRoute(routes, line)
-					return true
-				})
+				readErr = readDayFrom(d.path, from, add)
 			}
 		} else if d.day == day || !ok || c.size != d.size {
 			if d.day == day && (!ok || c.size != d.size) {
@@ -478,22 +494,34 @@ func History(day string) (days []HistoryDay, routes []Route, cut bool) {
 				// hundreds of MB, and a small server running the Context
 				// tab went down (Yayoi_no_yume on X)
 				n := 0
-				readDay(d.path, func([]byte) bool { n++; return true })
+				readErr = readDayFrom(d.path, 0, func([]byte) bool { n++; return true })
 				c, ok = counted{size: d.size, n: n}, true
 			}
 			n, skip := 0, -1
 			if d.day == day && ok && c.size == d.size {
 				skip = c.n - historyMax - historySlack
 			}
-			readDay(d.path, func(line []byte) bool {
-				if n++; d.day == day && n > skip {
-					routes = appendRoute(routes, line)
+			err := readDayFrom(d.path, 0, func(line []byte) bool {
+				// If the first pass failed, decode only the known prefix.
+				// A successful retry could otherwise parse the entire day.
+				if n++; d.day == day && n > skip && (readErr == nil || n <= c.n) {
+					add(line)
 				}
 				return true
 			})
 			c = counted{size: d.size, n: n}
+			if err != nil {
+				readErr = err
+			}
 		}
-		history.counts[d.path] = c
+		if readErr != nil {
+			delete(history.counts, d.path) // a partial count isn't a usable index
+			if d.day == day {
+				incomplete = true
+			}
+		} else {
+			history.counts[d.path] = c
+		}
 		if d.day == day {
 			total += c.n
 		}
@@ -509,7 +537,7 @@ func History(day string) (days []HistoryDay, routes []Route, cut bool) {
 	if len(routes) > historyMax {
 		routes = routes[len(routes)-historyMax:]
 	}
-	return days, routes, cut || total > historyMax
+	return days, routes, incomplete || total > historyMax, incomplete
 }
 
 // historySlack: the lines read past a day's latest historyMax, for a
@@ -535,20 +563,20 @@ func appendRoute(routes []Route, line []byte) []Route {
 // lines, a last one without its newline yet maybe half written. A file
 // smaller than what was tallied was written over, and is counted again
 // from its start.
-func tally(d dayFile, c counted) counted {
+func tally(d dayFile, c counted) (counted, error) {
 	if d.size < c.off || c.size > d.size {
 		c = counted{}
 	}
 	if d.size == c.size {
-		return c
+		return c, nil
 	}
 	f, err := os.Open(d.path)
 	if err != nil {
-		return counted{size: d.size}
+		return c, err
 	}
 	defer f.Close()
 	if _, err := f.Seek(c.off, io.SeekStart); err != nil {
-		return counted{size: d.size}
+		return c, err
 	}
 	buf := make([]byte, 256<<10)
 	at, start, full := c.off, c.off, false
@@ -570,6 +598,9 @@ func tally(d dayFile, c counted) counted {
 		}
 		at += int64(k)
 		if err != nil {
+			if err != io.EOF {
+				return counted{n: len(c.starts)}, err
+			}
 			tail = full
 			break
 		}
@@ -578,7 +609,7 @@ func tally(d dayFile, c counted) counted {
 	if tail {
 		c.n++ // counted as a line, as readDay reads it, but tallied again
 	}
-	return c
+	return c, nil
 }
 
 // routedAgain reads a route kept before Routed was: a try that asked
@@ -613,40 +644,78 @@ func (r *Route) routedAgain() {
 	}
 }
 
-// readDay calls f with each line of a day's file.
-func readDay(path string, f func([]byte) bool) { readDayFrom(path, 0, f) }
+// readDay calls f with each readable line of a day's file.
+func readDay(path string, f func([]byte) bool) {
+	readDayFrom(path, 0, func(line []byte) bool { return line == nil || f(line) })
+}
 
-// readDayFrom calls f with each line of a day's file from byte off of a
-// .jsonl, a line's start.
-func readDayFrom(path string, off int64, f func([]byte) bool) {
+// readDayFrom calls f with each nonblank line, from byte off of a .jsonl,
+// a line's start. A nil line stands for one overlong record: count it,
+// but don't try to decode it. Returning false ends the read successfully.
+func readDayFrom(path string, off int64, f func([]byte) bool) error {
 	file, err := os.Open(path)
 	if err != nil {
-		return
+		return err
 	}
 	defer file.Close()
 	if off > 0 {
 		if _, err := file.Seek(off, io.SeekStart); err != nil {
-			return
+			return err
 		}
 	}
 	var r io.Reader = file
 	if strings.HasSuffix(path, ".gz") {
 		z, err := gzip.NewReader(file)
 		if err != nil {
-			return
+			return err
 		}
 		defer z.Close()
 		r = z
 	}
+	return scanHistoryLines(r, 16<<20, f)
+}
+
+// Scanner would stop the whole file at the first line that fills its
+// buffer without a newline (#9416). Yield such a buffer as a fragment
+// instead. A whole line is always shorter: the newline needs room too.
+func scanHistoryLines(r io.Reader, limit int, f func([]byte) bool) error {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), 16<<20)
+	sc.Buffer(make([]byte, min(64<<10, limit)), limit)
+	checked := 0 // don't search the same prefix after each short gzip read
+	sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		if i := bytes.IndexByte(data[checked:], '\n'); i >= 0 {
+			i += checked
+			checked = 0
+			return i + 1, data[:i], nil
+		}
+		if len(data) == limit || atEOF && len(data) > 0 {
+			checked = 0
+			return len(data), data, nil
+		}
+		checked = len(data)
+		return 0, nil, nil
+	})
+	var skipping, counted bool
 	for sc.Scan() {
-		if line := bytes.TrimSpace(sc.Bytes()); len(line) > 0 {
-			if !f(line) {
-				return
+		fragment := len(sc.Bytes()) == limit
+		line := bytes.TrimSpace(sc.Bytes())
+		if fragment || skipping {
+			// Drain through the next newline, even if the tail looks like
+			// a route. A run of blank fragments is still a blank line.
+			if !counted && len(line) != 0 {
+				if !f(nil) {
+					return nil
+				}
+				counted = true
 			}
+			skipping, counted = fragment, fragment && counted
+			continue
+		}
+		if len(line) != 0 && !f(line) {
+			return nil
 		}
 	}
+	return sc.Err()
 }
 
 // Tally is one account or key's day, as the day's history tells it: how

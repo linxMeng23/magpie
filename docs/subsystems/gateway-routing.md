@@ -138,6 +138,14 @@ translation as other `ViaOpenAI` providers. `TestVercelDecisionsForward`.
 
 A Gemini client's whole `generateContent` reply that magpie renders (from another API's upstream) has thought parts only when it asked `generationConfig.thinkingConfig.includeThoughts`, as Google's own does (#7949). Otherwise they are left out, while `usageMetadata.thoughtsTokenCount` still counts them; a thought-only reply keeps its candidate and finish reason. `streamGenerateContent` still carries thought parts because the loop guard reads the streamed reply as it is sent (`Request.hideThoughts`, `render`).
 
+A selected day's Routing history counts a nonblank row that exceeds the
+reader's 16 MiB buffer once, skips it through the newline, and resumes
+in the same plain or gzip shard (#9416). The selected window's unreadable
+rows or read errors set both `cut` and `incomplete`; the usual latest-2,000
+limit alone sets only `cut`. A lookup by ID can still reach the next
+request. See `TestHistoryPastOverlongRoute` in
+[`history_overlong_test.go`](../../internal/gateway/history_overlong_test.go).
+
 Routing history's compact `RouteUsage` keeps the key each billed attempt
 went out on (`ProviderKeyID`), its deferred usage and its advisor's calls
 included (`routeUsage`, `advisorRouteUsage`), and `PricingRecord` hands it to
