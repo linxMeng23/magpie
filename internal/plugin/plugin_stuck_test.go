@@ -68,6 +68,7 @@ func TestStuckPluginLoadHoldsNoOther(t *testing.T) {
 // Before, the host listed the providers one after another, and the whole
 // list waited on the stuck one past refreshDeadline.
 func TestStuckModelListHoldsNoOther(t *testing.T) {
+	listMemoryForTest(t, 0) // normal-memory mode; a small container deliberately serializes reads
 	sandbox(t)
 	stuckWaits(t)
 	t.Setenv("STUCK_MODELS", "1")

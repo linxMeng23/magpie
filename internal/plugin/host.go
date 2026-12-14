@@ -1463,6 +1463,7 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 		catalogPath = catalog.CachePath()
 	}
 	opts := settings.Load().PluginOptions
+	limit, _ := heavyMemLimit()
 	err = h.call(ictx, "init", map[string]any{
 		"authPath":      AuthPath(),
 		"modelsDevPath": catalogPath,
@@ -1474,6 +1475,7 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 		"plugins":       items,
 		"loadMillis":    pluginLoadWait.Milliseconds(),
 		"listMillis":    pluginListWait.Milliseconds(),
+		"lowMemory":     limit > 0 && limit <= 1<<30, // serialize CLI-backed listings at 1 GiB or less
 		"lineMax":       h.lineLimit(),
 		"heavy": map[string]any{
 			"mb":          heavyBound(),

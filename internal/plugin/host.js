@@ -387,12 +387,8 @@ const unsaved = new Map() // account → a renewal the vendor gave whose save fa
 let config = { provider: {} } // what the plugins' config hooks made of it
 
 // loadWait bounds one plugin's load (its import and its plugin function)
-// and one config hook; listWait bounds one provider's models hook in a
-// listing. A plugin stuck on its vendor (a sign-in answered 401 and tried
-// again, a vendor that never answers) is then given up on alone: the
-// plugins load side by side and every other one is listed meanwhile,
-// rather than all waiting behind it until magpie's own deadline fails the
-// whole host or the whole list. magpie sets both at init.
+// and one config hook; listWait bounds the whole account listing,
+// including its queue and renewals. magpie sets both at init.
 let loadWait = 20 * 1000
 let listWait = 20 * 1000
 
@@ -420,15 +416,12 @@ function watchHeavy(heavy) {
 
 // late is what a step that took longer than ms gives instead of its own
 // result: an error saying so. The step goes on by itself; what it gives
-// later is dropped. A step handed a signal of its own (a model hook's) has
-// its controller aborted here, so the I/O a deadline gives up on stops too
-// rather than waiting for a caller that has moved on (#4678).
+// later is dropped. Listings use a shared deadline instead (newListBatch).
 class Late extends Error {}
-function inTime(step, ms, what, ctl) {
+function inTime(step, ms, what) {
   let timer
   const late = new Promise((_, no) => {
     timer = setTimeout(() => {
-      ctl?.abort()
       no(Object.assign(new Late(`${what} didn't finish in ${Math.round(ms / 1000)}s`), { plain: true }))
     }, ms)
   })
@@ -2545,7 +2538,9 @@ function mdev() {
         // providers without models.dev, and read it again next time
         const md = readJSON(modelsDevPath)
         if (md) {
-          modelsDev = md
+          // Keep retrying an empty file, but not as a different catalog
+          // on every read: overlapping listings share work by identity.
+          if (!modelsDev || Object.keys(modelsDev).length || Object.keys(md).length) modelsDev = md
           modelsDevMtime = mtime
         } else if (modelsDev === undefined) modelsDev = {}
       }
@@ -2673,7 +2668,16 @@ const listErrorEvery = 6 * 60 * 60 * 1000
 // signInOf is what tells one sign-in of an account from the next.
 const signInOf = (a) => JSON.stringify([a?.access ?? "", a?.refresh ?? "", a?.key ?? ""])
 
-async function info(id, key, strict, limit, quiet, signal, refresh) {
+// A plugin may save metadata or renew tokens for the same identified
+// OAuth account. A bare slot, however, cannot identify a replacement.
+function changedOwner(before, after) {
+  if (before === after) return false
+  return !before || !after || before.type !== after.type || before.key !== after.key ||
+    whoOf(before) !== whoOf(after) || uidOf(before) !== uidOf(after) ||
+    (!whoOf(before) && !uidOf(before) && signInOf(before) !== signInOf(after))
+}
+
+async function info(id, key, strict, until, quiet, signal, refresh) {
   const md = mdev()[id]
   const cfg = providerConfig(id)
   const out = {
@@ -2753,12 +2757,14 @@ async function info(id, key, strict, limit, quiet, signal, refresh) {
     // would be asked with the serving plugin's account
     if (server && h.spec !== server && signsIn(h.spec).includes(id)) continue
     const k = key ?? accountsOf(readAuth(), id)[0] ?? id
-    // the wait for a due renewal spends the hook's own budget: one
-    // provider then costs one listWait in a listing, not listWait plus
-    // the renewal wait — the sum (15s + 20s) took a single provider past
-    // refreshDeadline, and the whole listing with it (#4065)
-    const began = Date.now()
+    // The listing can have ended while a renewal was in flight. Do not
+    // launch another process after its deadline or its last caller left.
+    const stopped = () => signal?.aborted || (until && Date.now() >= until)
+    if (stopped()) throw new Late("model listing cancelled")
+    const owner = until && readAuth()[k]
     await fresh(id, k)
+    if (until && changedOwner(owner, readAuth()[k])) throw new Error("account changed during model listing")
+    if (stopped()) throw new Late("the plugin's model list didn't finish in time")
     const all = readAuth()
     const held = refusedLists.get(k)
     if (held && all[k] && held.sign === signInOf(all[k]) && Date.now() - held.at < retryAfter(held.n)) {
@@ -2770,16 +2776,14 @@ async function info(id, key, strict, limit, quiet, signal, refresh) {
       out.listError = held.error
       continue
     }
-    // the hook's own signal: its listWait deadline aborts it, and so does
-    // the listing's caller going away, whichever comes first (#4678)
-    const ctl = new AbortController()
-    if (signal?.aborted) ctl.abort()
-    else signal?.addEventListener("abort", () => ctl.abort(), { once: true })
     try {
       const given = JSON.parse(JSON.stringify(out))
       const l = { tried: false, lastOk: false }
-      const ask = () => listing.run(l, () => inScope(id, k, () => ph.models(given, { auth: authCopy(k), signal: ctl.signal, ...(refresh ? { refresh: true } : {}) })))
-      const next = limit > 0 ? await inTime(ask, Math.max(limit - (Date.now() - began), 0), "the plugin's model list", ctl) : await ask()
+      const next = await listing.run(l, () => inScope(id, k, () => ph.models(given, {
+        auth: authCopy(k), signal: signal ?? new AbortController().signal, ...(refresh ? { refresh: true } : {}),
+      })))
+      if (until && changedOwner(owner, readAuth()[k])) throw new Error("account changed during model listing")
+      if (stopped()) throw new Late("the plugin's model list didn't finish in time")
       // a hook that asked its vendor, got no list and gave back the one it
       // was given fell back: magpie keeps the list it had, as a built-in
       // whose fetch failed keeps the one it fetched last; so does one that
@@ -2798,9 +2802,7 @@ async function info(id, key, strict, limit, quiet, signal, refresh) {
       refusedLists.delete(k)
       listErrorsSaid.delete(`${h.spec}\n${id}\n${k}`)
     } catch (e) {
-      // a listing that gave up waiting: what the hook gives later is no
-      // list a request should be built from
-      if (e instanceof Late) out.late = true
+      if (stopped()) throw e // a late hook cannot change the next listing
       // an error the models hook throws may say what it means for the
       // sign-in, as an answer's X-Magpie-Sign-In does: a built-in whose
       // model list the vendor refused marked the account
@@ -2822,7 +2824,7 @@ async function info(id, key, strict, limit, quiet, signal, refresh) {
       out.listError = e?.message ?? String(e)
       // a listing the caller gave up on says its abort itself, not as if
       // the vendor had failed
-      if (!ctl.signal.aborted) {
+      if (!signal?.aborted) {
         const said = `${h.spec}: provider.models: ${e?.message ?? e}`
         const sk = `${h.spec}\n${id}\n${k}`
         const was = listErrorsSaid.get(sk)
@@ -2865,7 +2867,7 @@ async function infoOf(id, key) {
 // keepInfo keeps p, info(id, key) just built by a listing begun at the
 // account's turn gen, for the account's requests.
 function keepInfo(key, p, gen) {
-  if (gen === genOf(key) && !p.failed && !p.late) infos.set(key, { gen, md: mdev(), info: p })
+  if (gen === genOf(key) && !p.failed) infos.set(key, { gen, md: mdev(), info: p })
 }
 
 // shown is a plugin's string as magpie shows it: trimmed and at most n
@@ -3203,6 +3205,131 @@ function tiersOf(v) {
   return out
 }
 
+// A models hook may start a CLI per account (#8682). Keep one queue for
+// this host, including the first account and overlapping providers RPCs.
+// Rotate both providers and the distinct listings of a provider. A hook
+// ignoring cancellation holds its slot until it actually settles, not
+// another four outstanding vendor reads on every refresh.
+const listLanes = new Map() // provider → {running, batches}
+let listSlots = 4, listRunning = 0
+
+function drainLists() {
+  while (listRunning < listSlots) {
+    let started = false
+    for (const [id, lane] of listLanes) {
+      if (lane.running >= 2) continue
+      const batch = lane.batches.find((b) => b.next < b.count)
+      if (!batch) continue
+      if (Date.now() >= batch.until) {
+        batch.expire()
+        // The provider may still have another listing.
+        started = true
+        break
+      }
+      listLanes.delete(id)
+      listLanes.set(id, lane)
+      lane.batches.splice(lane.batches.indexOf(batch), 1)
+      lane.batches.push(batch)
+      lane.running++
+      listRunning++
+      pending++ // a cancelled RPC may leave before its hook finishes saving
+      batch.read(batch.next++).finally(() => {
+        lane.running--
+        listRunning--
+        if (!lane.running && !lane.batches.length) listLanes.delete(id)
+        drainLists()
+        done()
+      })
+      started = true
+      break
+    }
+    if (!started) return
+  }
+}
+
+// A batch has one deadline, including time spent queued or renewing
+// (#4065). Give back the completed rows and mark only the rest as failed.
+// Preserve account order regardless of completion order. A separate
+// controller per read lets even a late hook see the abort (#4678).
+function newListBatch(lane, id, calls, stamp, md, values, refresh, until) {
+  let resolve
+  const result = new Array(calls.length)
+  const active = new Set()
+  let finished = 0, closed = false
+  function finish(why) {
+    if (closed) return
+    closed = true
+    clearTimeout(timer)
+    lane.batches.splice(lane.batches.indexOf(batch), 1)
+    if (!lane.running && !lane.batches.length) listLanes.delete(id)
+    if (why) {
+      for (const ctl of active) ctl.abort()
+      for (let i = 0; i < result.length; i++) result[i] ??= { failed: true, listError: why }
+    }
+    resolve(result)
+  }
+  const batch = {
+    stamp, md, until, next: 0, count: calls.length, waiting: 0,
+    done: new Promise((ok) => { resolve = ok }),
+    expire: () => finish(`the plugin's model list didn't finish in ${Math.round(listWait / 1000)}s`),
+    leave: () => { if (--batch.waiting === 0) finish("model listing cancelled") },
+    async read(i) {
+      const { key, gen, proxy } = calls[i]
+      const ctl = new AbortController()
+      active.add(ctl)
+      try {
+        // An account removed or replaced while queued is not the one
+        // this listing was asked for, even if the key has been reused.
+        readAuth()
+        if (genOf(key) !== gen) throw new Error("account or options changed during model listing")
+        const q = await withTyped(id, values, () =>
+          via.run(proxy, () => info(id, key, i > 0, until, false, ctl.signal, refresh)))
+        if (closed) return
+        if (Date.now() >= until) return batch.expire()
+        result[i] = q
+        // A form preview is never a request's info. A fallback must not
+        // replace a good one for the same sign-in and catalog either.
+        if (!values && md === mdev() && !(q.fellBack && infos.has(key))) keepInfo(key, q, gen)
+      } catch (e) {
+        if (!closed) result[i] = { failed: true, listError: e?.message ?? String(e) }
+      } finally {
+        active.delete(ctl)
+        if (++finished === calls.length) finish()
+      }
+    },
+  }
+  const timer = setTimeout(batch.expire, Math.max(0, until - Date.now()))
+  lane.batches.push(batch)
+  // Let the caller enqueue all providers before allocating the first slots.
+  queueMicrotask(drainLists)
+  return batch
+}
+
+// Only identical listings share work. In particular, a user's refresh is
+// not a startup read, and a different proxy, sign-in, catalog or preview
+// must not inherit another caller's results. Abort only on the last leave.
+async function listAccounts(id, spec, keys, through, values, refresh, until, signal) {
+  if (signal?.aborted) throw new Error("model listing cancelled")
+  const calls = (keys.length ? keys : [id]).map((key) => ({ key, gen: genOf(key), proxy: through(key) }))
+  const stamp = JSON.stringify([spec, calls, refresh, values && Object.entries(values).sort()])
+  const md = mdev()
+  let lane = listLanes.get(id)
+  if (!lane) listLanes.set(id, lane = { running: 0, batches: [] })
+  const batch = lane.batches.find((b) => b.stamp === stamp && b.md === md) ??
+    newListBatch(lane, id, calls, stamp, md, values, refresh, until)
+  batch.waiting++
+  signal?.addEventListener("abort", batch.leave, { once: true })
+  try {
+    // A cancelled caller can leave now even if a second RPC still
+    // needs this batch. The synchronous abort listener above stops the
+    // queue immediately if no one else is waiting.
+    return await (signal ? bounded(batch.done, signal) : batch.done)
+  } finally {
+    signal?.removeEventListener("abort", batch.leave)
+    if (!signal?.aborted) batch.leave()
+  }
+}
+
 // providers lists each provider and its accounts' models, each asked
 // through its proxy (proxies[provider][key], "" the provider's own), as a
 // built-in fetches each account's list through the account's. A caller
@@ -3229,44 +3356,46 @@ async function providers({ proxies, off, only, with: also, ask, refresh, typed }
   // its list and asks its vendor again only when told (Antigravity's)
   // asks it now. A listing magpie begins itself tells none of them.
   const refreshing = new Set(Array.isArray(refresh) ? refresh : [])
-  // every provider is listed side by side, each models hook given
-  // listWait: one whose vendor is stuck holds up no other's row
+  const until = Date.now() + listWait
   const row = async ([id, a]) => {
     const keys = accountsOf(stored, id)
     const through = (k) => proxies?.[id]?.[k ?? keys[0] ?? ""] ?? proxies?.[id]?.[""] ?? ""
-    // each account's turn as the listing began: an info built from a
-    // sign-in that changed meanwhile isn't kept
-    const gens = new Map([keys[0] ?? id, ...keys.slice(1)].map((k) => [k, genOf(k)]))
     if (quietOf(id, a.spec)) {
-      const p = await info(id, undefined, false, listWait, true)
+      const p = await info(id, undefined, false, undefined, true)
       return { ...rowOf(id, a, keys, stored, p, []), quiet: true }
     }
-    // every account is listed side by side, each hook given listWait: a
-    // second account no longer waits behind the first, where two
-    // listWaits back to back took one provider past refreshDeadline twice
-    // over (#4065)
-    // the form's unsaved options, for a provider the user fetches the list
-    // of: an info built with them is no request's, so none is kept
     const values = refreshing.has(id) ? typedOf(typed?.[id]) : null
-    const keep = values ? () => {} : keepInfo
-    const [p, own] = await withTyped(id, values, () => Promise.all([
-      via.run(through(), () => info(id, undefined, false, listWait, false, signal, refreshing.has(id))).then((q) => (keep(keys[0] ?? id, q, gens.get(keys[0] ?? id)), q)),
-      // each account's own models, as the built-ins read each account's: a
-      // plan may serve fewer, or others, than the first account's. One that
-      // can't be read is taken to have them all, or the ones it was last
-      // told to have, as a built-in account whose fetch failed keeps its own.
-      Promise.all(keys.slice(1).map((k) => via.run(through(k), () => info(id, k, true, listWait, false, signal, refreshing.has(id))).then((q) => (keep(k, q, gens.get(k)), q)).catch((e) => ({ failed: true, listError: e?.message ?? String(e) })))),
-    ]))
+    const [first, ...own] = await listAccounts(id, a.spec, keys, through, values, refreshing.has(id), until, signal)
+    // Even a first account that never got a slot needs its provider
+    // metadata. Read the static defaults without touching a vendor.
+    const p = first.failed
+      ? { ...await info(id, undefined, false, undefined, true), listError: first.listError }
+      : first
     return rowOf(id, a, keys, stored, p, own)
   }
-  return Promise.all([...auths()].map(row))
+  const rows = await Promise.all([...auths()].map(row))
+  // Compare at publication, not when a fast provider finishes: another
+  // provider can still be listing while a slot is removed or reused.
+  const current = readAuth()
+  for (const { accounts } of rows) {
+    for (const { key } of accounts) {
+      if (changedOwner(stored[key], current[key])) throw new Error("account changed during model listing")
+    }
+  }
+  return rows
 }
 
 // rowOf is the providers row of id (registered as a), its accounts keys
 // of stored, p its info and own the other accounts' infos.
 function rowOf(id, a, keys, stored, p, own) {
-  const models = { ...p.models }
-  for (const q of own) for (const [k, m] of Object.entries(q?.models ?? {})) models[k] ??= m
+  // Static defaults of a timed-out first account must not shadow a
+  // working account's definitions or the previous list kept by Go.
+  const rows = [p, ...own]
+  const live = rows.filter((q) => q && !q.failed && !q.fellBack && Object.keys(q.models).length)
+  const models = Object.create(null)
+  for (const q of live.length ? live : rows) {
+    for (const [k, m] of Object.entries(q?.models ?? {})) models[k] ??= m
+  }
   const ids = (q) => Object.values(q.models).filter((m) => m.status !== "deprecated").map((m) => m.id)
   const first = stored[keys[0]]
   // the provider's list is its accounts' union, so it fell back only when
@@ -4599,6 +4728,7 @@ const handlers = {
     chosen = p.options ?? {}
     if (p.loadMillis > 0) loadWait = p.loadMillis
     if (p.listMillis > 0) listWait = p.listMillis
+    listSlots = p.lowMemory ? 1 : 4
     if (Number.isSafeInteger(p.lineMax) && p.lineMax > 0) wireLineMax = p.lineMax
     await loadPlugins(p.plugins ?? [])
     // from here on, when magpie holds this host as the one calls go to

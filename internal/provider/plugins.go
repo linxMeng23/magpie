@@ -638,8 +638,8 @@ func PluginListError(pp plugin.Provider, key string) string {
 	return ""
 }
 
-// ListError is why a plugin's account lists only the plugin's defaults,
-// "" for any other provider.
+// ListError is the editor's note about a failed listing, including a
+// kept list. The saved models are still usable by fetch and routing.
 func (p Provider) ListError() string {
 	if !p.IsPlugin() {
 		return ""
@@ -647,6 +647,11 @@ func (p Provider) ListError() string {
 	pp := *p.Account.plugin
 	if cur, ok := PluginOf(p.ID); ok {
 		pp = cur
+	}
+	for _, a := range pp.Accounts {
+		if a.Key == p.Account.pluginKey && a.KeptWhy != "" {
+			return a.KeptWhy
+		}
 	}
 	return PluginListError(pp, p.Account.pluginKey)
 }
