@@ -98,9 +98,15 @@ func Restore(ctx context.Context) ([]string, error) {
 		if err != nil {
 			return described(c, data, err)
 		}
-		local, err := collect(c)
+		local, err := collectForSync(c)
 		if err != nil {
 			return err
+		}
+		theirs, _ := remote.SignIns.Except(c.SignInsExcept)
+		if c.SignIns {
+			if err := checkSignIns(theirs, "on the server"); err != nil {
+				return err
+			}
 		}
 		// an agent's picks kept here are no change, nor are the providers'
 		// settings kept here
@@ -137,7 +143,7 @@ func Restore(ctx context.Context) ([]string, error) {
 					return fmt.Errorf("bringing in the %s: %w", p, err)
 				}
 			}
-			if local, err = collect(c); err != nil {
+			if local, err = collectForSync(c); err != nil {
 				return err
 			}
 			st.Undo = kept
@@ -146,11 +152,11 @@ func Restore(ctx context.Context) ([]string, error) {
 		// the server's sign-ins, when they go: put in as a backup's are,
 		// nothing renewed later here written over
 		// (those of the subscriptions left out here aren't)
-		if theirs, _ := remote.SignIns.Except(c.SignInsExcept); c.SignIns && theirs != nil {
+		if c.SignIns && theirs != nil {
 			if _, err := provider.RestoreSignIns(theirs); err != nil {
 				return fmt.Errorf("bringing in the sign-ins: %w", err)
 			}
-			if local, err = collect(c); err != nil {
+			if local, err = collectForSync(c); err != nil {
 				return err
 			}
 			st.SignIns = nil
@@ -210,7 +216,7 @@ func Upload(ctx context.Context) error {
 				}
 			}
 		}
-		local, err := collect(c)
+		local, err := collectForSync(c)
 		if err != nil {
 			return err
 		}

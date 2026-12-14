@@ -1243,6 +1243,24 @@ func collect(c Config) (backup.Bundle, error) {
 	return b, err
 }
 
+// Check the sign-ins before comparing hashes, even if the server hasn't
+// changed: two entries with one id would otherwise look like a removal.
+// Undo and local safety copies still use collect: neither sends sign-ins.
+func collectForSync(c Config) (backup.Bundle, error) {
+	b, err := collect(c)
+	if err == nil && c.SignIns {
+		err = checkSignIns(b.SignIns, "on this computer")
+	}
+	return b, err
+}
+
+func checkSignIns(s *provider.SignIns, side string) error {
+	if conflicts := s.PluginConflicts(); len(conflicts) != 0 {
+		return fmt.Errorf("ambiguous plugin sign-ins %s: %s; review these accounts or exclude the affected subscriptions under Sign-ins > Not synced", side, strings.Join(conflicts, ", "))
+	}
+	return nil
+}
+
 // hashes is each part of b, hashed: what is compared to tell a change.
 func hashes(b backup.Bundle) map[string]string {
 	h := func(v any) string { j, _ := json.Marshal(v); return sum(j) }
@@ -1826,7 +1844,7 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 		}
 		st.Blind = nil
 	}
-	local, err := collect(c)
+	local, err := collectForSync(c)
 	if err != nil {
 		return err
 	}
@@ -2069,6 +2087,13 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 	} else {
 		st.ended(ctx, d) // the server's file reads whole
 	}
+	var theirs, held *provider.SignIns
+	if c.SignIns {
+		theirs, held = remote.SignIns.Except(c.SignInsExcept)
+		if err := checkSignIns(theirs, "on the server"); err != nil {
+			return err
+		}
+	}
 	// R compares with the last sync as its hashes were; Rafter is the
 	// server's file as this sync leaves it read, both before the merge
 	// below changes remote (a join's unseen gateway keys)
@@ -2281,7 +2306,7 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 	// the server's file is in; what is pushed next counts as changed here
 	// until the push is done
 	if len(bringIn) > 0 || follow || len(goneThere) > 0 || healed {
-		if local, err = collect(c); err != nil {
+		if local, err = collectForSync(c); err != nil {
 			return err
 		}
 		// the server's agents' settings are put in without taking a key
@@ -2304,14 +2329,13 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 		var plan provider.SignInPlan
 		// the server's of the subscriptions left out here: not put in
 		// here, and going on up as they were, for the others
-		theirs, held := remote.SignIns.Except(c.SignInsExcept)
 		merged.SignIns, plan, shared = provider.MergeSignIns(local.SignIns, theirs, st.SignIns)
 		merged.SignIns = merged.SignIns.With(held)
 		if !plan.Empty() {
 			if _, err := provider.ApplySignIns(plan); err != nil {
 				return fmt.Errorf("bringing in the sign-ins: %w", err)
 			}
-			if local, err = collect(c); err != nil {
+			if local, err = collectForSync(c); err != nil {
 				return err
 			}
 		}
@@ -2330,7 +2354,7 @@ func syncOnce(ctx context.Context, c Config, st *state, pv *Plan) error {
 			if _, err := library.PublishMemory(false); err != nil {
 				log.Printf("sync: memory digest: %v", err)
 			}
-			if local, err = collect(c); err != nil {
+			if local, err = collectForSync(c); err != nil {
 				return err
 			}
 		}
