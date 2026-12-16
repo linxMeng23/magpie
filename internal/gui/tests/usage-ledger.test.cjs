@@ -33,8 +33,8 @@ for (let i = 0; i < 126; i++) {
 }
 ROWS.forEach((r, i) => { r.callerKeyId = i % 2 ? "server" : "laptop"; });
 
-function page(q) {
-  let rows = ROWS;
+function page(q, data = ROWS) {
+  let rows = data;
   if (q.get("route")) rows = rows.filter((r) => r.route_id === Number(q.get("route")));
   if (q.get("callerKey")) rows = rows.filter((r) => r.callerKeyId === q.get("callerKey"));
   if (q.get("agent")) rows = rows.filter((r) => r.agent === q.get("agent"));
@@ -53,7 +53,7 @@ function page(q) {
   };
 }
 
-function server(lang, theme, asked) {
+function server(lang, theme, asked, result = page) {
   return async (route) => {
     const req = route.request(), url = new URL(req.url());
     const json = (data) => route.fulfill({ json: data });
@@ -75,7 +75,7 @@ function server(lang, theme, asked) {
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme }, fx: { rate: 7.2, at: new Date().toISOString() } });
     if (url.pathname === "/api/usage/requests") {
       asked.push(url.searchParams);
-      return json(page(url.searchParams));
+      return json(await result(url.searchParams));
     }
     if (url.pathname === "/api/usage/requests/export") {
       asked.push(Object.assign(new URLSearchParams(url.searchParams), { method: req.method() }));
@@ -468,4 +468,110 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       });
     }
   });
+}
+
+// A reader can go directly to one page without fetching the ones before it.
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const [lang, width, label] of [["en", 1100, "Page number"], ["zh", 420, "页码"]]) {
+    test(`${engine} ${lang}: jump to a Requests page without walking the pages`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const p = await browser.newPage({ viewport: { width, height: 800 }, reducedMotion: "reduce", locale: lang === "zh" ? "zh-CN" : "en-US" });
+      p.setDefaultTimeout(10000);
+      p.setDefaultNavigationTimeout(60000);
+      let data = Array.from({ length: 305 }, (_, i) => ({ ...ROWS[0], t: new Date(now - i * 60e3).toISOString(), session: `synthetic-${i}` }));
+      let release;
+      const gate = new Promise((done) => { release = done; });
+      t.after(release);
+      const asked = [];
+      await p.route("**/*", server(lang, "light", asked, async (q) => {
+        if (q.get("offset") === "100") await gate;
+        return page(q, data);
+      }));
+      let failOnce = true;
+      await p.route("**/api/usage/requests?*", async (route) => {
+        if (failOnce && new URL(route.request().url()).searchParams.get("offset") === "200") {
+          failOnce = false;
+          await route.fulfill({ status: 500, json: { error: "temporary fixture error" } });
+        } else await route.fallback();
+      });
+      await p.goto("http://magpie.test/?view=usage");
+      await p.locator(":is(#usageTab .opt, .nav-s):visible").nth(1).click();
+      const next = (pick) => p.waitForResponse((r) => {
+        const u = new URL(r.url());
+        return u.pathname === "/api/usage/requests" && pick(u.searchParams);
+      });
+      const search = p.locator("#ledQ"), pager = p.locator("#ledPager");
+      await pager.waitFor();
+      await search.fill("sol");
+      const filtered = next((q) => q.get("q") === "sol" && q.get("offset") === "0");
+      await search.press("Enter");
+      const period = new URL((await filtered).url()).searchParams.get("period");
+      await p.waitForFunction(() => !document.querySelector("#ledWrap").classList.contains("led-pending"));
+      const jump = pager.getByRole("spinbutton", { name: label, exact: true });
+      assert.equal(await jump.count(), 1, "more than one page has a direct jump control");
+      assert.equal(await jump.getAttribute("max"), "4");
+
+      // An earlier page is deliberately held while a newer jump finishes.
+      const start = asked.length;
+      const earlier = p.waitForRequest((r) => new URL(r.url()).pathname === "/api/usage/requests" && new URL(r.url()).searchParams.get("offset") === "100");
+      await jump.fill("2");
+      await jump.press("Enter");
+      await earlier;
+      // A high page number clamps to the short last page, directly.
+      await jump.fill("999");
+      const target = next((q) => q.get("offset") === "300");
+      await jump.press("Enter");
+      const query = new URL((await target).url()).searchParams;
+      assert.equal(query.get("q"), "sol");
+      assert.equal(query.get("limit"), "100");
+      assert.equal(query.get("period"), period);
+      await p.waitForFunction(() => document.querySelectorAll("#ledWrap .led-row").length === 5);
+      release();
+      await (await earlier).response(); // finishes or is aborted
+      await p.evaluate(() => new Promise(requestAnimationFrame));
+      const offsets = asked.slice(start).map((q) => q.get("offset"));
+      // Search's own offset-0 read may have been recorded before the
+      // first jump. Neither jump may request intermediate pages.
+      assert.deepEqual(offsets.slice(offsets.indexOf("100")), ["100", "300"]);
+      assert.match(await pager.locator(":scope > span").textContent(), /301–305/);
+      assert.equal(await jump.inputValue(), "4");
+
+      const exported = p.waitForResponse((r) => new URL(r.url()).pathname === "/api/usage/requests/export");
+      await p.locator("#ledExport").press("Enter");
+      const csv = new URL((await exported).url()).searchParams;
+      assert.equal(csv.get("q"), "sol");
+      assert.equal(csv.get("period"), period);
+      assert.equal(csv.has("offset") || csv.has("limit"), false, "CSV covers all filtered pages");
+
+      // A failed jump can be retried even though its requested offset
+      // already matches the input and the older rows are still shown.
+      const rejected = next((q) => q.get("offset") === "200");
+      await jump.fill("3");
+      await jump.press("Enter");
+      assert.equal((await rejected).status(), 500);
+      await p.waitForFunction(() => !document.querySelector("#ledWrap").classList.contains("led-pending"));
+      const retried = next((q) => q.get("offset") === "200");
+      await jump.press("Enter");
+      assert.equal((await retried).status(), 200);
+      await p.waitForFunction(() => document.querySelector("#ledPager > span")?.textContent.includes("201–300"));
+      const last = next((q) => q.get("offset") === "300");
+      await jump.fill("4");
+      await jump.press("Enter");
+      await last;
+      await p.waitForFunction(() => document.querySelector("#ledPager > span")?.textContent.includes("301–305"));
+
+      // One recovery after an unanticipated shrinking result; the
+      // requested page was sent, then only the first valid page.
+      data = data.slice(0, 80);
+      const before = asked.length;
+      const validPage = next((q) => q.get("offset") === "0" && q.get("q") === "sol");
+      await p.locator("#usageReload").press("Enter");
+      await validPage;
+      await pager.waitFor({ state: "hidden" });
+      assert.deepEqual(asked.slice(before).map((q) => q.get("offset")), ["300", "0"]);
+      assert.equal(await search.inputValue(), "sol");
+      assert.equal(await p.locator("#ledWrap .led-row").count(), 80);
+    });
+  }
 }
