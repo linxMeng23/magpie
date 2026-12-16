@@ -103,6 +103,19 @@ const rows = (page) => page.evaluate(() => {
   return out;
 });
 
+// Measure after the Sessions grid has actually adopted its new column
+// count, not in the middle of the desktop/phone container change (#8359).
+async function resizeGrid(page, width, columns) {
+  await page.setViewportSize({ width, height: 900 });
+  await page.waitForFunction(({ width, columns }) => {
+    const grid = document.querySelector("#sessGrid");
+    if (!grid || grid.hidden || innerWidth !== width) return false;
+    const style = getComputedStyle(grid);
+    const tracks = style.gridTemplateColumns.trim().split(/\s+/);
+    return style.display === "grid" && tracks.length === columns && tracks.every((v) => v.endsWith("px") && parseFloat(v) > 0);
+  }, { width, columns });
+}
+
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
     test(`${engine} ${lang}: the sessions bars' names take the width they need`, async (t) => {
@@ -138,8 +151,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       });
 
       await t.test("narrow: the long names shortened, no bar under 5em", async () => {
-        await page.setViewportSize({ width: 420, height: 900 });
-        await page.waitForTimeout(100);
+        await resizeGrid(page, 420, 1);
         const rs = await rows(page);
         for (const r of rs) assert.ok(r.bar >= 59, `${r.sel} "${r.text}" bar ${r.bar}`);
         lined(rs);
@@ -150,8 +162,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       });
 
       await t.test("wide again", async () => {
-        await page.setViewportSize({ width: 1600, height: 900 });
-        await page.waitForTimeout(100);
+        await resizeGrid(page, 1600, 2);
         const rs = await rows(page);
         for (const r of rs) assert.ok(r.full <= r.shown + 0.5, `${r.sel} "${r.text}" cut short`);
         lined(rs);
