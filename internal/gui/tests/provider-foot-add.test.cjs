@@ -118,11 +118,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await page.locator("#addProviderFoot").click();
           await page.locator("#addSheet .tile").first().waitFor();
           await still(page);
-          const s = await page.evaluate(() => {
+          // The final animation frame can scroll after the animations finish.
+          const inSight = await page.waitForFunction(() => {
             const sheet = document.querySelector("#addSheet"), v = document.querySelector("#view-providers").getBoundingClientRect();
             const rows = document.querySelectorAll("#providers .row"), q = sheet.getBoundingClientRect();
-            return { after: sheet.previousElementSibling?.id, top: q.top, last: rows[rows.length - 1].getBoundingClientRect().bottom, viewTop: v.top, viewBottom: v.bottom };
+            const state = { after: sheet.previousElementSibling?.id, top: q.top, last: rows[rows.length - 1].getBoundingClientRect().bottom, viewTop: v.top, viewBottom: v.bottom };
+            return state.top >= state.viewTop - 1 && state.top < state.viewBottom - 40 ? state : false;
           });
+          const s = await inSight.jsonValue();
           assert.equal(s.after, "pvEnd", "at the list's foot: " + JSON.stringify(s));
           assert(s.top >= s.last - 1, "under the last row: " + JSON.stringify(s));
           assert(s.top >= s.viewTop - 1 && s.top < s.viewBottom - 40, "in sight: " + JSON.stringify(s));
