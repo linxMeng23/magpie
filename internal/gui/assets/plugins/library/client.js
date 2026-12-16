@@ -13835,6 +13835,38 @@ magpie.plugin("library", (ctx) => {
     // one, but the browser runs the old until it is reloaded
     const update = el("p", "mk-browser-update");
     const steps = el("ol", "mk-browser-steps");
+    function extensionsStep() {
+      const step = el("li");
+      // Keep the translated prose in order, but make the browser's built-in
+      // addresses individually selectable and copyable, not external links.
+      const instruction = t("Open chrome://extensions (edge://extensions in Edge) in the browser you use every day.");
+      for (const part of instruction.split(/((?:chrome|edge):\/\/extensions)/)) {
+        if (!part) continue;
+        if (part !== "chrome://extensions" && part !== "edge://extensions") { step.append(part); continue; }
+        const address = el("span", "mk-browser-address");
+        const copyAddress = copyBtn(part, part);
+        copyAddress.type = "button";
+        copyAddress.setAttribute("aria-label", t("Copy link") + ": " + part);
+        address.append(el("code", "mono", part), copyAddress);
+        step.append(address);
+      }
+      return step;
+    }
+    let stepKey;
+    function drawSteps(b) {
+      const key = JSON.stringify([away, b.drag, b.dir]);
+      if (key === stepKey) return; // polling does not interrupt selection or move keyboard focus
+      stepKey = key;
+      const open = extensionsStep();
+      const developer = el("li", "", t("Turn on Developer mode."));
+      if (away) {
+        steps.replaceChildren(el("li", "", t("Unzip the download.")), open, developer,
+          el("li", "", t("Click Load unpacked and choose the unzipped Magpie Browser Extension folder.")));
+      } else {
+        steps.replaceChildren(open, developer, el("li", "", b.drag ? t("Drag the folder below onto that page.")
+          : t("Drag the folder from the window that opened onto that page, or click Load unpacked and choose {dir}.", { dir: tilde(b.dir) })));
+      }
+    }
     let away = false;
     const go = button(t("Set up the extension…"), "action", async () => {
       go.disabled = true;
@@ -13878,23 +13910,12 @@ magpie.plugin("library", (ctx) => {
         ? t("Magpie Browser {v} is ready: download the extension again, unzip it over the old folder, and reload Magpie Browser on chrome://extensions (edge://extensions in Edge).", { v: b.version })
         : t("Magpie Browser {v} is ready: reload Magpie Browser on chrome://extensions (edge://extensions in Edge).", { v: b.version });
       go.textContent = away ? t("Download the extension") : b.written ? t("Show the extension folder") : t("Set up the extension…");
+      drawSteps(b);
       if (away) {
-        steps.replaceChildren(
-          el("li", "", t("Unzip the download.")),
-          el("li", "", t("Open chrome://extensions (edge://extensions in Edge) in the browser you use every day.")),
-          el("li", "", t("Turn on Developer mode.")),
-          el("li", "", t("Click Load unpacked and choose the unzipped Magpie Browser Extension folder.")),
-        );
         folder.hidden = true;
         if (b.connected) steps.hidden = true;
         return;
       }
-      steps.replaceChildren(
-        el("li", "", t("Open chrome://extensions (edge://extensions in Edge) in the browser you use every day.")),
-        el("li", "", t("Turn on Developer mode.")),
-        el("li", "", b.drag ? t("Drag the folder below onto that page.")
-          : t("Drag the folder from the window that opened onto that page, or click Load unpacked and choose {dir}.", { dir: tilde(b.dir) })),
-      );
       folder.title = t("Drag onto chrome://extensions");
       folder.lastChild.textContent = tilde(b.dir);
       folder.dataset.drag = b.drag ? "1" : "";

@@ -24,7 +24,7 @@ const DIR = `${HOME}/Magpie Browser Extension`;
 const ABOUT = "Use your own browser: your tabs, signed in to the sites you use. Open pages, click, type, upload, read and take screenshots, through the Magpie Browser extension.";
 
 function fixture(lang) {
-  const st = { connected: false, setups: 0, downloads: [], ext: "0.1.7" };
+  const st = { copied: [], connected: false, setups: 0, downloads: [], ext: "0.1.7" };
   const browser = () => ({ dir: DIR, written: false, version: "0.1.7", connected: st.connected, away: true, ...(st.connected ? { extension: st.ext, browser: "Chrome/141", ...(st.ext !== "0.1.7" ? { outdated: true } : {}) } : {}) });
   const route = async (route) => {
     const req = route.request(), url = new URL(req.url());
@@ -52,6 +52,10 @@ function fixture(lang) {
     if (url.pathname === "/api/library/browser/extension" && req.method() === "POST") {
       st.downloads.push(JSON.parse(req.postData() || "{}"));
       return route.fulfill({ contentType: "application/zip", headers: { "Content-Disposition": 'attachment; filename="Magpie Browser Extension.zip"' }, body: Buffer.from("PK\x05\x06" + "\0".repeat(18), "binary") });
+    }
+    if (url.pathname === "/api/copy" && req.method() === "POST") {
+      st.copied.push(JSON.parse(req.postData()).text);
+      return route.fulfill({ status: 501, body: "Host clipboard unavailable" });
     }
     if (url.pathname === "/api/groups") return json({ groups: [] });
     if (url.pathname === "/api/providers") return json({ providers: [], gateway: { running: true } });
@@ -90,14 +94,20 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const errors = [];
           page.on("pageerror", (e) => errors.push(e.message));
           await page.route("**/*", f.route);
-          await page.addInitScript(() => { localStorage.setItem("magpie.libTab", "mcp"); });
+          await page.addInitScript(() => {
+            localStorage.setItem("magpie.libTab", "mcp");
+            window.copiedAddresses = [];
+            Object.defineProperty(navigator, "clipboard", { value: {
+              writeText: async (text) => { window.copiedAddresses.push(text); },
+            } });
+          });
           await page.goto("http://magpie.test:3430/?view=library");
           await page.locator('#view-library .mk[data-market="mcp"] .mk-card[data-id="magpie-browser"]').click();
           const sheet = page.locator("#modal .mk-sheet");
           await sheet.waitFor();
           const box = sheet.locator(".mk-browser");
           const state = box.locator(".mk-browser-state");
-          const go = box.locator("button");
+          const go = box.locator(":scope > button");
           await page.waitForFunction((s) => document.querySelector("#modal .mk-browser-state")?.textContent === s,
             w("Not connected: download the extension and load it in your browser"));
           assert.equal((await go.textContent()).trim(), w("Download the extension"));
@@ -117,6 +127,19 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             w("Turn on Developer mode."),
             w("Click Load unpacked and choose the unzipped Magpie Browser Extension folder."),
           ]);
+          const urls = box.locator(".mk-browser-steps .mk-browser-address");
+          assert.deepEqual(await urls.locator("code").allTextContents(), ["chrome://extensions", "edge://extensions"]);
+          for (let i = 0; i < 2; i++) {
+            const place = urls.nth(i);
+            assert.equal(await place.locator("code").evaluate((el) => getComputedStyle(el).getPropertyValue("user-select") || getComputedStyle(el).getPropertyValue("-webkit-user-select")), "text");
+            const wrote = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/copy" && r.request().method() === "POST");
+            await place.getByRole("button").press("Enter");
+            await wrote;
+          }
+          assert.deepEqual(f.st.copied, ["chrome://extensions", "edge://extensions"]);
+          await page.waitForFunction(() => window.copiedAddresses.length === 2);
+          assert.deepEqual(await page.evaluate(() => window.copiedAddresses), ["chrome://extensions", "edge://extensions"]);
+
           assert.equal(await box.locator(".mk-browser-steps").isVisible(), true);
           assert.equal(await box.locator(".mk-browser-folder").isVisible(), false);
           assert.equal(await wide(page), 0);
