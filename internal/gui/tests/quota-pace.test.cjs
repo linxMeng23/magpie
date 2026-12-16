@@ -147,6 +147,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.locator("#trayUsagePick button").waitFor();
     };
     const scrolled = (page) => page.locator("#view-settings").evaluate((v) => v.scrollTop);
+    const paceAndIcons = (row) => row.evaluate((r) => [...r.parentElement.children]
+      .filter((e) => !e.hidden && ["trayBirdRow", "trayClaudeRow", "trayPaceRow"].includes(e.id)).map((e) => e.id));
     for (const lang of Object.keys(want)) {
       for (const width of [1100, 420]) {
         const where = `${lang} ${width}px`;
@@ -157,7 +159,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const row = page.locator("#trayPaceRow");
         await row.waitFor();
         assert.equal((await row.locator(".name").textContent()).trim(), want[lang].row, where);
-        assert.equal(await row.evaluate((r) => r.previousElementSibling.id), "trayBirdRow", `${where}: under the magpie icon row`);
+        assert.deepEqual(await paceAndIcons(row), ["trayBirdRow", "trayClaudeRow", "trayPaceRow"], `${where}: pace follows both visible icon settings`);
         assert.equal(await row.evaluate((r) => getComputedStyle(r).borderLeftWidth), "0px");
         assert.equal(await row.evaluate((r) => r.scrollWidth <= r.clientWidth + 1 && r.getBoundingClientRect().right <= innerWidth), true, `${where}: the row is cut`);
         const opts = row.locator("#trayPaceSegs .opt");
@@ -189,6 +191,15 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await context.close();
       }
     }
+    // Claude's optional logo row disappears when the logos are off; pace
+    // stays under the magpie icon and remains available for the same card.
+    const noLogos = await open(browser, "en", 1100, { trayNoLogos: true }, [], "MacIntel", "settings");
+    await prefs(noLogos.page);
+    const withoutClaude = noLogos.page.locator("#trayPaceRow");
+    await withoutClaude.waitFor();
+    assert.deepEqual(await paceAndIcons(withoutClaude), ["trayBirdRow", "trayPaceRow"]);
+    await noLogos.context.close();
+
     // no card in the menu bar, or on Windows: no row; on Linux it's there
     for (const [platform, over, shown] of [["MacIntel", { trayUsage: "", trayUsages: [] }, false], ["Win32", {}, false], ["Linux x86_64", {}, true]]) {
       const { context, page } = await open(browser, "en", 1100, over, [], platform, "settings");
