@@ -3059,7 +3059,10 @@ changes.
 
 The Agents page's Manage button sits inside the list's footer beside the fold
 control, and stays available when nothing is folded. The tray panel keeps its
-existing fold control. The Manage agents dialog includes folded and hidden agents.
+existing fold control. The Library's Skills list opens the same manager from its
+More menu and redraws its agent choices after a successful save. On the Agents
+page, an unconnected agent's row menu also has Hide. The Manage agents dialog
+includes folded and hidden agents.
 Search matches names and IDs; select all and invert apply to the search results,
 while Select unconnected agents replaces the selection with matching agents not
 on magpie (neither wired, added nor drifting). Selection survives search changes.
