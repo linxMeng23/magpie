@@ -476,7 +476,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     assert.deepEqual(await a.evaluate(() => window.add("one")), { version: "2" });
     await items(a, "one");
     await items(b, "one");
-    const pub = site.list.calls.find((c) => c.at.endsWith("/publish"));
+    // Reloading views post metadata to the same fake site; count only publishes.
+    const publishes = () => site.list.calls.filter((c) => c.at.endsWith("/publish"));
+    const [pub] = publishes();
     assert.equal(pub.c.base, 1);
     assert.equal(pub.origin, "null");
     assert.match(pub.type, /^text\/plain/);
@@ -502,11 +504,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       "x.css": { content: "b{}", contentType: "text/css" },
     }));
     assert.deepEqual(saved, { version: "4" });
-    let c = site.list.calls.at(-1).c;
+    assert.equal(publishes().length, 3, "two whole-page attempts and one file save");
+    const { c } = publishes().at(-1);
     assert.equal(c.base, 3);
     assert.deepEqual(c.files, { "data/a.json": { text: '{"a":1}' }, "img/dot.png": { base64: "iVBORw==", contentType: "image/png" }, "old.txt": null, "x.css": { text: "b{}", contentType: "text/css" } });
     assert.deepEqual(await b.evaluate(() => window.save({ "data/a.json": '{"a":2}' })), { version: "5" });
-    assert.equal(site.list.calls.at(-1).c.base, 4);
+    assert.equal(publishes().length, 4, "the second file save sent one publish");
+    assert.equal(publishes().at(-1).c.base, 4);
     await a.waitForFunction((at) => window.loadedAt !== at && window.out, aAt, { timeout: 15000 });
     assert.equal(await b.evaluate(() => window.loadedAt), bAt, "the view that saved files kept running");
 
