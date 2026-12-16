@@ -1317,10 +1317,18 @@ for an agent, has no line. See `routing-corrections.test.cjs`.
 
 ### A provider's accounts together
 
-A Usage card of several accounts (not a card of keys, which has its sum)
-has "All N accounts" under its head, and the tray panel's group of
-several the same strip above its cards (`quotaAll`, CryptoSarom on
-X). A routing group's row has a line for each provider among the
+A Usage card of several accounts has "All N accounts" under its head,
+and the tray panel's group of several the same strip above its cards
+(`quotaAll`, CryptoSarom on X). Balance-only cards with several keys
+also get the Usage Overview strip (#10461, solaraever). Its balance is
+shown only when every wallet represented in the card has a fresh,
+single balance of the same unit, with known shared wallets counted
+once. Missing, cached, compact, ambiguous or incompatible balances
+and workspace credit pools do not show a total.
+Folding the strip hides
+all key details (including Show more) without replacing the individual
+or long-list fold preferences. It stays folded across page reloads.
+The tray panel and table are unchanged. A routing group's row has a line for each provider among the
 members the Tokens row counts: what is left of that provider's
 accounts together (`groupQuota` in `plugins/routing/client.js`, drawn
 again when `quotas` is new). Those members are `barMember`'s: one the

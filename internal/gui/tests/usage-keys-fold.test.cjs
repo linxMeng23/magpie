@@ -1,7 +1,7 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // A provider with many keys, each its balance (KeyBalances), shows the first
 // three on the Usage page and the rest behind "Show N more keys" at the
-// card's foot, with the keys' sum in the card's head (361 on Discord: an
+// card's foot, with the keys' sum in the card's summary (361 on Discord: an
 // OpenRouter card listed every key's balance, a very long card). The button
 // opens them in place, the page not moving, and folds them again; it is
 // remembered across a reload. Every provider with keys folds the same way
@@ -31,7 +31,7 @@ const quotas = () => [
   ...Array.from({ length: 5 }, (_, i) => ({ provider: "codex", name: "Codex", kind: "subscription", icon: "openai", plan: "Plus", user: `c${i + 1}@example.com`, windows: [{ name: "5 hours", used: 10 * i }] })),
 ];
 
-function serve(lang) {
+function serve(lang, cards = quotas()) {
   const settings = { theme: "light", lang, tray: "panel", quotaLeft: false, currency: "usd" };
   return async (route) => {
     const url = new URL(route.request().url());
@@ -41,7 +41,7 @@ function serve(lang) {
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings });
     if (url.pathname === "/api/settings") return json(settings);
     if (url.pathname === "/api/providers") return json({ providers: [], presets: [], excluded: [], gateway: { running: true, window: true } });
-    if (url.pathname === "/api/usage/quotas") return json(quotas());
+    if (url.pathname === "/api/usage/quotas") return json(cards);
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname.startsWith("/api/")) return json({});
@@ -84,7 +84,7 @@ const fits = (page, key) => page.evaluate((key) => {
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   for (const lang of ["en", "zh"]) {
     const w = words[lang];
-    test(`${engine} ${lang}: many keys fold behind a button, open in place, sum in the head`, async (t) => {
+    test(`${engine} ${lang}: many keys fold behind a button, open in place, sum in the summary`, async (t) => {
       const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
       t.after(() => browser.close());
       const context = await browser.newContext({ viewport: { width: 900, height: 500 }, reducedMotion: "reduce" });
@@ -177,6 +177,59 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.waitForFunction(() => document.querySelectorAll("#subscriptionUsage > [data-key=openrouter] .subscription-account").length === 12);
       assert.deepEqual(await fits(page, "openrouter"), [], "openrouter fits at 440px, open");
       assert.deepEqual(errors, []);
+    });
+  }
+}
+
+
+// Balance-only providers can hide all key rows under their own summary,
+// independently of each row's fold and the long list's Show more.
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const [lang, width] of [["en", 900], ["zh", 440]]) {
+    test(`${engine} ${lang}: a custom provider folds all its keys into one summary`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width, height: 650 }, reducedMotion: "reduce", locale: lang === "zh" ? "zh-CN" : "en-US" });
+      page.setDefaultTimeout(8000);
+      page.setDefaultNavigationTimeout(60000);
+      const reading = (p, user, balance, extra = {}) => ({ kind: "balance", ...key(p, p, "generic", user, balance), ...extra });
+      await page.route("**/*", serve(lang, [
+        reading("relay", "GPT", "$2.50"), reading("relay", "Claude", "$4.00"), reading("relay", "Gemini", "$3.50"),
+        reading("mixed", "USD", "$3"), reading("mixed", "CNY", "¥7"),
+        reading("failed", "first", "$2"), reading("failed", "second", "$3"), reading("failed", "third", null),
+        reading("stale", "last good", "$8", { asOf: now, readError: "not available" }), reading("stale", "fresh", "$1"),
+        reading("pooled", "seat one", "8 credits", { creditsPool: "team" }), reading("pooled", "seat two", "8 credits", { creditsPool: "team" }),
+        reading("compact", "one", "1K credits"), reading("compact", "two", "2K credits"),
+        reading("ambiguous", "one", "$1,50"), reading("ambiguous", "two", "$2,50"),
+        reading("shared", "one", "$5", { sharedBalance: "wallet" }), reading("shared", "two", "$5", { sharedBalance: "wallet" }),
+        reading("shared", "three", "$2"),
+      ]));
+      await page.goto("http://magpie.test/?view=usage");
+      const card = (p) => page.locator(`#subscriptionUsage > [data-key="${p}"]`);
+      const relay = card("relay"), strip = relay.locator(".quota-all"), fold = strip.locator("button");
+      await relay.locator(".subscription-account").first().waitFor();
+      assert.equal(await strip.count(), 1, "multi-key balance card needs a single summary");
+      assert.deepEqual((await cards(page)).relay.users, ["GPT", "Claude", "Gemini"]);
+      assert.match(await strip.locator(".quota-all-head").textContent(), /3/);
+      assert.match(await strip.locator(".quota-sum").textContent(), /\$10\.00/);
+      for (const p of ["mixed", "failed", "stale", "pooled", "compact", "ambiguous"]) {
+        await card(p).locator(".quota-all").waitFor();
+        assert.equal(await card(p).locator(".quota-sum").count(), 0, `${p}: don't claim a total`);
+      }
+      assert.match(await card("shared").locator(".quota-sum").textContent(), /\$7\.00/, "shared wallet counted once");
+      await strip.locator(".quota-all-head").click();
+      assert.equal(await fold.getAttribute("aria-expanded"), "false");
+      assert.equal(await relay.locator(".subscription-account, .quota-balance, .quota-keys-more").count(), 0);
+      assert.equal(await card("mixed").locator(".subscription-account").count(), 2, "another provider remains open");
+      assert.deepEqual(await fits(page, "relay"), []);
+      await page.reload();
+      await fold.waitFor();
+      assert.equal(await fold.getAttribute("aria-expanded"), "false", "fold choice survives reload");
+      await fold.focus();
+      await fold.press("Enter");
+      assert.equal(await fold.getAttribute("aria-expanded"), "true");
+      assert.deepEqual((await cards(page)).relay.users, ["GPT", "Claude", "Gemini"]);
+      assert.equal(await fold.evaluate((b) => document.activeElement === b), true);
     });
   }
 }
