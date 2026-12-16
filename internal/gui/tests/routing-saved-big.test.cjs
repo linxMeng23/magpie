@@ -130,9 +130,6 @@ function look() {
   if (out.sideways > 1) {
     const edge = v.getBoundingClientRect().right, past = [...v.querySelectorAll("*")].filter((n) => n.getBoundingClientRect().right > edge + 1);
     const outer = past.filter((n) => !past.includes(n.parentElement));
-    // the toolbar's New button alone is #10282 (it runs past a narrow page
-    // for a frame whatever the sum, at 420px in German and Japanese)
-    out.toolbarOnly = outer.length > 0 && outer.every((n) => n.matches("button.rt-gnew"));
     out.past = outer.slice(0, 6).map((n) => `${n.tagName.toLowerCase()}.${[...n.classList].join(".")} ${Math.round(n.getBoundingClientRect().width)}`);
   }
   const side = document.querySelector("#side .side-foot .sv-side:not(.folded)");
@@ -148,7 +145,7 @@ function wrong(m, want) {
   if (m.cut > 0.5) bad.push(`the sum cut by ${m.cut}px`);
   if (!inside(m.chart, m.card)) bad.push(`the chart at ${Math.round(m.chart.l)}..${Math.round(m.chart.r)} past its card ${Math.round(m.card.l)}..${Math.round(m.card.r)}`);
   if (m.wider > 1) bad.push(`the card's insides ${m.wider}px wider than it`);
-  if (m.sideways > 1 && !m.toolbarOnly) bad.push(`the page scrolls ${m.sideways}px sideways (${(m.past || []).join(", ")})`);
+  if (m.sideways > 1) bad.push(`the page scrolls ${m.sideways}px sideways (${(m.past || []).join(", ")})`);
   if (m.sideCard) {
     if (!inside(m.sideSum, m.sideCard)) bad.push(`the sidebar's sum ${JSON.stringify(m.sideSays)} past its card`);
     if (m.sideCut > 0.5) bad.push(`the sidebar's sum cut by ${m.sideCut}px`);
@@ -181,8 +178,37 @@ const per = (page, id) => page.locator(`#view-groups .sv-pers .opt[data-period="
 
 const ENGINES = process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"];
 const LANGS = process.env.LANGS ? process.env.LANGS.split(",") : ["en", "zh", "zh-TW", "ja", "de"];
-// down to 390: narrower, the page's toolbar runs past it whatever the sum (#10282)
 const WIDTHS = process.env.WIDTHS ? process.env.WIDTHS.split(",").map(Number) : [1580, 1280, 1000, 760, 420, 390];
+
+// The toolbar stays inside the page from its first paint, not just after
+// ResizeObserver updates the compact layout (#10282).
+for (const engine of ENGINES) {
+  for (const lang of LANGS) {
+    test(`${engine} ${lang}: the Routing groups toolbar fits on a narrow page`, async (t) => {
+      const { page } = await open(t, engine, { lang, width: 900, settings: {} });
+      for (const width of [420, 360, 320]) {
+        await page.evaluate(() => window.show("agents"));
+        await page.setViewportSize({ width, height: 900 });
+        const overflow = await page.evaluate(async () => {
+          const v = document.querySelector("#view-groups");
+          window.show("groups");
+          const measured = [];
+          // Measure immediately too: the width class can arrive a frame late.
+          for (let frame = 0; frame < 6; frame++) {
+            const edge = v.getBoundingClientRect().right;
+            const head = v.querySelector(".rt-gsec > .row-head:first-child");
+            const buttons = [...head?.querySelectorAll("button") || []].map((b) => b.getBoundingClientRect()).filter((b) => b.width);
+            if (buttons.length) measured.push(Math.max(...buttons.map((b) => b.right - edge)));
+            await new Promise((r) => requestAnimationFrame(r));
+          }
+          return measured;
+        });
+        assert(overflow.length, `${width}px: New group was not drawn`);
+        assert(Math.max(...overflow) <= 1, `${width}px: a toolbar button is ${Math.ceil(Math.max(...overflow))}px beyond its page`);
+      }
+    });
+  }
+}
 
 for (const engine of ENGINES) {
   for (const lang of LANGS) {

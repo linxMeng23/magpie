@@ -2050,7 +2050,9 @@ its own tab, it has none. Escape does the same while the button shows and
 nothing on the page takes it: not in a field, nor with a group's editor,
 Import or Select open, nor under a modal (`routing-groups-back.test.cjs`).
 ⌘[ and the mouse's Back take it too, as every sub-page's back control
-(below).
+(below). On a narrow page the in-page toolbar's actions can wrap so New
+group remains inside the view from its first paint. The docked desktop
+toolbar keeps its single row (#10282).
 The groups others shared (the Group gallery, `view=gallery`) are a page
 with no tab, opened from Group gallery beside Import on the groups
 page's toolbar (chen on Discord: a tab and a "Shared by others" link were
