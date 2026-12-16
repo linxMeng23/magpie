@@ -9059,6 +9059,8 @@ magpie.plugin("library", (ctx) => {
         null,
         ...many && all.length ? everyButtons("skills", all).map((b) => [b, GLYPH.power]) : [],
         byAgentRows("skills").length && [byAgentButton("skills"), GLYPH.person],
+        state.agents?.length && [button(t("Manage agents"), "lib-manage-agents", () => window.openAgentsManager
+          ? window.openAgentsManager() : import("../../agentsmanager.js").then(() => window.openAgentsManager(), statusErr)), GLYPH.person],
         lib.projects?.length && projectAgents().length && [byProjectButton(), GLYPH.folder],
         kept.length > 1 && [handOverButton(kept), GLYPH.skill],
         null,

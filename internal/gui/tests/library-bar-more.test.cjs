@@ -29,7 +29,12 @@ function server(lang, state, posts) {
     if (req.method() === "POST" && url.pathname !== "/api/update/using" && url.pathname !== "/api/page-away") posts.push(url.pathname);
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:true};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
-    if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
+    if (url.pathname === "/api/state") return json({ agents: state.agents || [], profiles: [], settings: { lang, theme: "light", agentsHidden: state.hidden || [] } });
+    if (url.pathname === "/api/agents/arrange") {
+      state.arrangement = req.postDataJSON();
+      state.hidden = state.arrangement.hidden;
+      return json({ agentOrder: state.arrangement.order, agentsHidden: state.hidden, agentsShown: state.arrangement.shown });
+    }
     if (url.pathname === "/api/library") return json(state.lib);
     if (url.pathname === "/api/library/skills/check") return json({ ...state.lib, result: {} });
     if (url.pathname === "/api/providers") return json({ providers: [], presets: [], excluded: [], gateway: { running: true, window: true }, plugins: [] });
@@ -145,5 +150,51 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await ctx.close();
       });
     }
+  });
+}
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": Skills opens the same agent visibility manager without leaving the Library", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const ctx = await browser.newContext({ viewport: { width: 420, height: 760 }, reducedMotion: "reduce", locale: "en-US" });
+    t.after(() => ctx.close());
+    await ctx.addInitScript(() => localStorage.setItem("magpie.libTab", "skills"));
+    const page = await ctx.newPage(), posts = [], errors = [];
+    page.setDefaultTimeout(5000);
+    page.on("pageerror", (e) => errors.push(e.message));
+    const agents = [agent("claude", "Claude Code", "claudecode-color"), agent("codex", "Codex", "openai")];
+    const state = {
+      agents: agents.map((a, i) => ({ ...a, wired: !i, fields: [] })),
+      lib: {
+        dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME, agents,
+        instructions: { agents: [], sets: [] }, foundServers: [], projects: [], problems: [], servers: [],
+        skills: [gh("acme/skills", "tdd", { agents: ["claude", "codex"] })], foundSkills: [],
+      },
+    };
+    await page.route("**/*", server("en", state, posts));
+    await page.goto("http://magpie.test/");
+    await page.locator('button[data-view="library"]').click();
+    const chip = page.locator("#view-library .lib-skill [data-agent=codex]");
+    await chip.waitFor();
+    await page.locator("#view-library .lib-skillshead .lib-barmore").click();
+    await page.locator(".row-menu .lib-manage-agents").click();
+    const dialog = page.getByRole("dialog", { name: "Manage agents" });
+    await dialog.waitFor();
+    assert.match(await dialog.locator(".lib-confirm").textContent(), /what it gave the agent stays/);
+    assert.deepEqual(posts, [], "opening the manager doesn't change settings");
+    await dialog.getByRole("checkbox", { name: "Codex", exact: true }).check();
+    await dialog.getByRole("button", { name: "Hide selected", exact: true }).click();
+    await chip.waitFor({ state: "detached" });
+    assert.deepEqual(state.arrangement, { order: [], hidden: ["codex"], shown: [] });
+    await dialog.getByRole("checkbox", { name: "Codex", exact: true }).check();
+    await dialog.getByRole("button", { name: "Unhide selected", exact: true }).click();
+    await chip.waitFor();
+    assert.deepEqual(state.arrangement, { order: [], hidden: [], shown: [] });
+    await dialog.getByRole("button", { name: "Done", exact: true }).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#view-library .lib-skill").isVisible(), true);
+    assert.deepEqual(posts, ["/api/agents/arrange", "/api/agents/arrange"], "no skill writes or gateway changes");
+    assert.deepEqual(errors, []);
   });
 }

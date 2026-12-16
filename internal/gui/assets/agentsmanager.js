@@ -96,6 +96,7 @@ window.openAgentsManager = function () {
         ? t(ids.length === 1 ? "{n} agent hidden" : "{n} agents hidden", { n: ids.length })
         : t(ids.length === 1 ? "{n} agent unhidden" : "{n} agents unhidden", { n: ids.length });
       renderAgents();
+      if (view === "library") magpie.call("library", "redraw");
     } catch (e) {
       result.textContent = e.message;
     } finally {
