@@ -238,6 +238,33 @@ The released-client stream/tool contract test is run with
 '^TestReasonixStudioCLIIntegration$' -count=1`. It uses isolated settings and
 a local test upstream, with no vendor credentials.
 
+#### DeepSeek Harness: version compatibility
+
+Magpie's DSH integration writes its provider routes into
+`$DSH_HOME/profiles/<profile>/cordis.patch.yml` (`~/.dsh` by default).
+The detected version helps pick the config layout and available routes; it
+is not a minimum/maximum supported-version check.
+
+| DSH version | What magpie checks |
+| --- | --- |
+| 0.2.x | Repository fixtures cover the profile layout and route generation for specific releases, including 0.2.1 and 0.2.2-rc.5. Native Gemini routing starts at 0.2.2-rc.2; earlier releases use a compatible route, such as Chat Completions. This is not end-to-end verification of every 0.2.x release. |
+| 0.3.x and newer | Not covered by those compatibility fixtures. Treat the new Connectors/MCP management path as unverified until [#10153](https://github.com/yetone/magpie/issues/10153) is resolved; don't infer support just because magpie detects DSH. |
+| Unknown version | For a fresh install with no profile, magpie uses legacy `config.yaml` only if it contains a pre-existing non-magpie entry. Otherwise it uses a profile patch. Magpie does not add the native Gemini route when the version is unknown. |
+
+Before upgrading, note the DSH version and active profile, and back up that
+profile's patch file (and keep it local). After upgrading, open the same
+profile and check whether the Magpie provider's models still appear. If
+they do, start a new session with a model you know works and check that a
+short request reaches Magpie. If setup fails, keep your original profile
+backup and report the DSH and Magpie versions, OS, profile name, and
+redacted error. Don't post keys or complete configuration files.
+
+The version probe and fallback are in
+[`internal/agent/dsh.go`](../internal/agent/dsh.go); the pinned route-generation
+cases are in
+[`dsh_group_route_test.go`](../internal/agent/dsh_group_route_test.go) and
+[`dsh_protocol_pick_test.go`](../internal/agent/dsh_protocol_pick_test.go).
+
 #### DeepSeek Harness: the DeepSeek row by hand
 
 Connecting dsh gives it magpie's own routes on dsh's pi-ai adapter
