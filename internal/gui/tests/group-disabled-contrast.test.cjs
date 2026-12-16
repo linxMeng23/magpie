@@ -17,9 +17,14 @@ const models = [
   { id: "an/claude-opus-5-5", name: "claude-opus-5-5", providerName: "Anthropic", icon: "generic" },
 ];
 const info = (ids) => ids.map((id) => ({ id, ready: true }));
+const missing = { id: "an/retired:high#fixture-account-id", of: "an/retired", ready: false };
+const providersOff = { id: "off/other", of: "off/other", ready: false, providerOff: true, name: "Off provider", model: "other" };
+const paused = { id: "pause/other", of: "pause/other", ready: false };
 const groups = () => ({
   models, pools: [],
-  groups: [{ id: "on", name: "Lit", members: ["an/claude-opus-5-5"], match: [], matched: [], fast: [], off: [], routing: "order", ready: true, patterns: [], memberInfo: info(["an/claude-opus-5-5"]) },
+  groups: [{ id: "on", name: "Lit", members: ["an/claude-opus-5-5", missing.id, providersOff.id, paused.id],
+    match: [], matched: [], fast: [], off: [paused.id], routing: "order", ready: true, patterns: [],
+    memberInfo: [...info(["an/claude-opus-5-5"]), missing, providersOff, paused] },
   // switched off, and with that no member ready either: dimmed once, not twice
   { id: "dark", name: "Quiet", members: ["or/a:free"], match: [], matched: [], fast: [], off: [], routing: "order", ready: false, disabled: true, patterns: [], memberInfo: info(["or/a:free"]) }],
 });
@@ -106,11 +111,26 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await off.locator(".rt-gon").getAttribute("aria-checked"), "false");
         assert.equal(await off.locator(".tag.idle").count(), 1, "its tag says it is switched off");
         assert.equal(await on.locator(".tag.idle").count(), 0);
+        const unserved = on.locator(".rt-gunserved");
+        const warning = on.locator(".rt-munserved");
+        assert.equal(await unserved.textContent(), lang === "zh" ? "1 个成员未提供" : "1 unserved");
+        assert.equal(await unserved.getAttribute("title"), "an/retired");
+        assert.equal(await warning.textContent(), lang === "zh" ? "当前没有提供商可用" : "no provider serves it now");
+        assert.match(await warning.locator("..").textContent(), /an · retired/);
+        assert.doesNotMatch(await on.locator(".mem").first().textContent(), /fixture-account-id/);
+        assert.equal(await off.locator(".rt-gunserved").count(), 0, "a switched-off group is not an unserved model");
+        await page.setViewportSize({ width: 420, height: 900 });
+        assert.equal(await unserved.isVisible(), true, "the unserved count stays visible at 420px");
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
         const look = await off.locator(".rt-ghandle").evaluate((e) => ({ filter: getComputedStyle(e).filter, opacity: Number(getComputedStyle(e).opacity) }));
         assert.match(look.filter, /grayscale\(1\)/, "its logos are grey");
         assert.ok(look.opacity < 1);
         assert.equal(await on.locator(".rt-ghandle").evaluate((e) => getComputedStyle(e).filter), "none", "an on group's logos keep their colours");
-        assert.deepEqual(posts, []);
+        await unserved.press("Enter");
+        const editor = page.locator('.rt-gedit[data-gslot="on"]');
+        await editor.waitFor();
+        assert.match(await editor.textContent(), /retired/, "the explicit editor still contains the unserved model");
+        assert.deepEqual(posts, [], "opening the explicit group editor does not save or remove anything");
         assert.deepEqual(errors, []);
       });
     }

@@ -947,10 +947,12 @@ button.rt-session { cursor: pointer; }
    Edit and the switch out of it (young02036 on Discord) */
 .rt-group .tags { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; flex: 0 1 auto; min-width: 0; max-width: 50%; }
 .rt-group .tag { max-width: 100%; overflow: var(--line-clip, hidden); min-width: 0; text-overflow: ellipsis; font-size: 11px; line-height: 18px; padding: 0 8px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); white-space: nowrap; }
-.rt-group .tag.bad { color: var(--red); }
+.rt-group .tag.bad, .rt-group .mem .rt-munserved { color: var(--red); }
 .rt-group .tag.idle { opacity: .55; }
 /* the routing tag is a pop-up button for the group's routings (#3450) */
 .rt-group button.tag.rt-groute { display: inline-flex; align-items: center; gap: 3px; height: auto; margin: 0; padding: 0 6px 0 8px; border: 0; background: transparent; font: inherit; font-size: 11px; line-height: 18px; color: var(--muted); cursor: pointer; transition: color .12s, background .12s; }
+.rt-group button.tag.rt-gunserved { border: 0; background: transparent; cursor: pointer; }
+.rt-group button.tag.rt-gunserved:hover { background: var(--card-2); }
 .rt-group button.tag.rt-groute svg { flex: none; opacity: .7; }
 .rt-group button.tag.rt-groute:hover, .rt-group button.tag.rt-groute.open { color: var(--fg); background: var(--card-2); }
 .rt-group button.tag.rt-groute:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
@@ -1074,7 +1076,7 @@ body.window .rt-gedit > .bar { --vfoot: 8px; }
 .rt-pool .hint-row { min-width: 0; max-width: 100%; }
 .rt-pool .lab small { font-size: 11px; color: var(--muted); }
 /* narrow, a row keeps only its routing, which switches from here */
-@media (max-width: 560px) { body:not(.web) .rt-group .tags > :not(.rt-groute) { display: none; } }
+@media (max-width: 560px) { body:not(.web) .rt-group .tags > :not(.rt-groute, .rt-gunserved) { display: none; } }
 /* a list narrower than a wide window's (a half-screen window beside the
    sidebar, ethandong06 on X at ~980px) puts a row's tags on a line of
    their own under its words, Edit and the switch staying on its first

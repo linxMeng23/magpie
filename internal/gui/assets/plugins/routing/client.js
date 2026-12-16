@@ -8842,6 +8842,12 @@ function routingPage(part) {
     sm.append(pv, ...more.map((x) => " · " + x));
     return sm;
   }
+  // A model reference the server could not resolve is different from a
+  // provider switched off, a member paused by the user or a nested group.
+  function unservedMember(g, id) {
+    const i = memberInfoOf(g, id);
+    if (i?.ready === false && i.of && !i.group && !i.providerOff && !g.off?.includes(id)) return i;
+  }
   // memberLine: the members on a group's card, each one piece — its
   // provider quiet, its model after — parted by memberJoin. On a card
   // (named), the provider's name opens its editor, as Routing's names do
@@ -8850,7 +8856,17 @@ function routingPage(part) {
     const line = el("div", "mem");
     ids.forEach((id, n) => {
       if (n) line.append(el("span", "sep", memberJoin(g)));
-      const p = memberParts(g, id), b = el("span", "mbr");
+      const b = el("span", "mbr"), missing = named && unservedMember(g, id);
+      if (missing) {
+        // of is the model reference without its account or effort suffix.
+        const slash = missing.of.indexOf("/");
+        const ref = slash < 0 ? missing.of : missing.of.slice(0, slash) + " · " + missing.of.slice(slash + 1);
+        b.title = ref;
+        b.append(el("span", "rt-munserved", t("no provider serves it now")), " · ", el("span", "mn", ref));
+        line.append(b);
+        return;
+      }
+      const p = memberParts(g, id);
       if (p.pv) {
         const pv = el("span", "pv", p.pv);
         if (named && p.pid) opens(pv, "provider", p.pid, t("Open {name} in Providers", { name: p.pv }));
@@ -12531,6 +12547,15 @@ function routingPage(part) {
       const k = el("span", "tag idle rt-goff", t(offs.every((i) => (i.offWhy || "off") === "off") ? "{n} switched off" : "{n} skipped", { n: offs.length }));
       k.title = offs.map(offWords).join("\n");
       tags.append(k);
+    }
+    const missing = manual ? [] : g.members.map((id) => unservedMember(g, id)).filter(Boolean);
+    if (missing.length) {
+      const tag = el("button", "tag bad rt-gunserved", t("{n} unserved", { n: missing.length }));
+      tag.type = "button";
+      tag.title = missing.map((i) => i.of).join("\n");
+      tag.setAttribute("aria-label", tag.textContent + " · " + t("Edit"));
+      tag.onclick = (e) => { e.stopPropagation(); window.routingOpenGroup(g.id, "Models", window.scrollOnPurpose?.(e)); };
+      tags.append(tag);
     }
     const said = stateTag(g);
     if (said) tags.append(said);
