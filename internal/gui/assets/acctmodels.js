@@ -10,7 +10,23 @@ window.acctModelsBox = function (box, p, ref, isKey, name, own) {
   const chips = el("div", "mchips");
   // Served models, and media models enabled in the provider editor. Media
   // models are kept apart from p.models because agents cannot chat with them.
-  const ids = acctOffered(p);
+  const state = acctModels;
+  const needsList = isKey && state.keyListProvider !== p;
+  if (needsList) {
+    state.keyListProvider = p;
+    state.keyListed = undefined;
+  }
+  const offered = acctOffered(p);
+  const ids = [...offered];
+  const added = new Set(p.accountAdded?.[String(ref).toLowerCase()] || []);
+  // Undefined while reading, null when the last fetch didn't tell us.
+  // The picker state survives a redraw, but not switching to another key.
+  const waiting = () => isKey && state.keyListed === undefined;
+  const known = () => isKey && state.keyListed instanceof Set;
+  const listed = (id) => !known() || state.keyListed.has(id) || added.has(id);
+  const available = () => offered.filter(listed);
+  const keyHint = el("span", "hint");
+  keyHint.setAttribute("role", "status");
   const foot = el("div", "acm-foot");
   const save = el("button", "text primary", t("Save"));
   const post = async (allow, msg) => {
@@ -19,26 +35,40 @@ window.acctModelsBox = function (box, p, ref, isKey, name, own) {
     if (!await accountAction("provider/accountmodels", { id: p.id, account: ref, allow, offered: allow.length ? acctOffered(p) : undefined }, msg)) { acctModels = was; renderProviders(); }
   };
   const draw = () => {
-    for (const id of acctModels.chosen) if (!ids.includes(id)) ids.push(id);
+    for (const id of state.chosen) if (!ids.includes(id)) ids.push(id);
     chips.replaceChildren();
     const tells = modelTells(ids.map((id) => p.models.find((x) => x.id === id) || { id }));
     for (const id of ids) {
       const m = p.models.find((x) => x.id === id) || { id, name: p.drawNames?.[id] || p.filmNames?.[id] };
-      const on = acctModels.chosen.includes(id);
-      const c = el("button", "mchip pick" + (on ? " on" : ""));
+      const on = state.chosen.includes(id);
+      const unlisted = !listed(id);
+      const c = el("button", "mchip pick" + (on ? " on" : "") + (unlisted ? " noapi" : ""));
+      c.disabled = waiting() || (unlisted && !on);
+      c.setAttribute("aria-pressed", String(on));
       c.append(el("span", "", m?.name && m.name !== id ? m.name : id));
       const tell = tellTag(tells.get(id));
       if (tell) c.append(tell);
-      if (m?.name && m.name !== id) c.title = id;
-      c.onclick = () => { acctModels.chosen = on ? acctModels.chosen.filter((x) => x !== id) : [...acctModels.chosen, id]; draw(); };
+      if (unlisted) {
+        c.title = t("Not in this key’s fetched model list");
+        c.setAttribute("aria-description", c.title);
+      } else if (m?.name && m.name !== id) c.title = id;
+      c.onclick = () => {
+        if (acctModels !== state || c.disabled) return;
+        state.chosen = on ? state.chosen.filter((x) => x !== id) : [...state.chosen, id];
+        draw();
+      };
       // its right-click tests the model on this account, or on every
       // account (accttests.js; CNYellowMaster on X)
       window.acctChipDot?.(c, p, ref, id);
-      c.oncontextmenu = (e) => chipMenu(e, c, id);
+      if (!c.disabled) c.oncontextmenu = (e) => chipMenu(e, c, id);
       chips.append(c);
     }
     if (!ids.length) chips.append(el("span", "hint", t("Pick the provider's models first.")));
-    save.disabled = !acctModels.chosen.length;
+    save.disabled = waiting() || !state.chosen.length;
+    av.disabled = all.disabled = waiting() || (known() && !available().length);
+    all.title = t(known() ? "Select all models in this key’s fetched list" : "Every model of the provider, as an account without a list of its own");
+    keyHint.hidden = !isKey || known();
+    keyHint.textContent = isKey && !known() ? t(waiting() ? "Loading…" : "Model support for this key is unknown") : "";
   };
   const noTest = modelTestWhy(p);
   const chipMenu = (e, c, id) => {
@@ -52,23 +82,50 @@ window.acctModelsBox = function (box, p, ref, isKey, name, own) {
       ...p.testPicks ? [{ name: "Test on every account", icon: PLAY_ICON, off: !!noTest, why: noTest, tip: t("One small request to each account, three at a time, to find the ones that don't answer"), run: tests(() => testEveryAccount(p, id, c, draw)) }] : []],
     { x: e.clientX, y: e.clientY });
   };
-  draw();
-  save.onclick = () => { save.classList.add("busy"); post(acctModels.chosen, t("{who} serves only {models}", { who: name, models: acctModels.chosen.join(", ") })); };
+  save.onclick = () => {
+    if (acctModels !== state || save.disabled) return;
+    save.classList.add("busy");
+    post(state.chosen, t("{who} serves only {models}", { who: name, models: state.chosen.join(", ") }));
+  };
   const av = el("button", "text action", t("Select all available"));
   av.title = t(isKey ? "Ticks every model this key's own list has, un-ticked ones too" : "Ticks every model this account's own list has, else every model shown");
   av.onclick = async () => {
-    const was = acctModels, r = await api("provider/keylisted", { id: p.id, account: ref }).catch((e) => (status(e.message, "warn"), null));
-    if (acctModels !== was || r === null) return;
-    for (const id of r?.known ? r.models.filter((x) => ids.includes(x)) : ids) if (!was.chosen.includes(id)) was.chosen.push(id);
+    if (acctModels !== state || av.disabled) return;
+    let models = ids;
+    if (isKey) {
+      if (known()) models = available();
+    } else {
+      const r = await api("provider/keylisted", { id: p.id, account: ref }).catch((e) => (status(e.message, "warn"), null));
+      if (acctModels !== state || r === null) return;
+      if (r?.known) models = r.models.filter((x) => ids.includes(x));
+    }
+    for (const id of models) if (!state.chosen.includes(id)) state.chosen.push(id);
     chips.isConnected ? draw() : renderProviders();
   };
   const all = el("button", "text action", t("All models"));
-  all.title = t("Every model of the provider, as an account without a list of its own");
-  all.onclick = () => own.length ? post([], t("{who} serves every model again", { who: name })) : (acctModels = null, renderProviders());
+  all.onclick = () => {
+    if (acctModels !== state || all.disabled) return;
+    if (known()) {
+      state.chosen = available();
+      draw();
+    } else if (own.length) post([], t("{who} serves every model again", { who: name }));
+    else { acctModels = null; renderProviders(); }
+  };
   const x = el("button", "text", t("Cancel"));
   x.onclick = () => { acctModels = null; renderProviders(); };
   foot.append(el("span", "hint", t(isKey ? "Only the models picked go to this key; the others go to the provider's other keys." : "Only the models picked go to this account; the others go to the provider's other accounts.")), el("span", "grow"), av, all, x, save);
-  box.append(chips, foot, acctAddedFold(p, ref, isKey, name));
+  box.append(keyHint, chips, foot, acctAddedFold(p, ref, isKey, name));
+  draw();
+  if (needsList) {
+    void api("provider/keylisted", { id: p.id, account: ref }).catch(() => null).then((r) => {
+      if (acctModels !== state || state.keyListProvider !== p) return;
+      state.keyListed = r?.known === true && Array.isArray(r.models) ? new Set(r.models) : null;
+      // A refreshed list may remove a model picked since the last Save.
+      // It's no longer selectable; keep any previously saved override.
+      if (known()) state.chosen = state.chosen.filter((id) => listed(id) || own.includes(id));
+      chips.isConnected ? draw() : renderProviders();
+    });
+  }
 };
 
 // acctAddedFold: under Advanced, folded, the model ids the account or key

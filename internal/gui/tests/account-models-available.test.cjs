@@ -15,7 +15,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
-const assets = path.resolve(__dirname, "../assets");
+const assets = process.env.MAGPIE_ASSETS || path.resolve(__dirname, "../assets");
 const fresh = () => ({
   codex: {
     id: "codex", name: "Codex", icon: "codex-color", chat: "", responses: "", anthropic: "", catalog: "",
@@ -94,7 +94,7 @@ function serve(lang, posts) {
   };
 }
 
-const label = { en: "Select all available", zh: "全选可用模型", "zh-TW": "全選可用模型", ja: "利用可能なモデルをすべて選択", de: "Alle verfügbaren auswählen" };
+const label = { en: "Select all available", zh: "全选可用模型", "zh-TW": "全選可用模型", ja: "利用可能なモデルをすべて選択", de: "Alle verfügbaren auswählen", ko: "사용 가능한 모델 모두 선택" };
 const langs = process.env.GUI_LANG ? [process.env.GUI_LANG] : Object.keys(label);
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
@@ -151,6 +151,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const { page, errors, posts } = await open(t, "Relay", ".editor .accts .acc");
         await pill(page, "bbbbbbbbbb").click();
         assert.deepEqual(await chips(page, "bbbbbbbbbb"), ["big*", "cheap", "mid"]);
+        const withheld = panel(page, "bbbbbbbbbb").locator(".mchip").filter({ hasText: /^mid$/ });
+        assert(await until(() => panel(page, "bbbbbbbbbb").locator(".mchip.noapi:disabled").count().then(Boolean)), "a known list did not disable its missing model");
+        assert(await withheld.isDisabled(), "a model missing from this key's fetched list stays disabled");
+        assert.equal(await withheld.getAttribute("title"), await page.evaluate(() => t("Not in this key’s fetched model list")));
+        const supported = panel(page, "bbbbbbbbbb").getByRole("button", { name: "cheap", exact: true });
+        assert(await supported.isEnabled(), "supported but unselected stays selectable");
         await fits(page, "bbbbbbbbbb");
         const title = await avail(page, "bbbbbbbbbb").getAttribute("title");
         assert(title, "the button says what it does");
@@ -165,14 +171,85 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(errors, []);
       });
 
+      test(`${engine} ${lang} ${width}px: a late key list cannot restrict another key`, async (t) => {
+        const { page, errors } = await open(t, "Relay", ".editor .accts .acc");
+        let release;
+        const gate = new Promise((resolve) => { release = resolve; });
+        t.after(() => release());
+        let asked = false;
+        await page.route("**/api/provider/keylisted", async (route) => {
+          if (route.request().postDataJSON().account === "bbbbbbbbbb") {
+            asked = true;
+            await gate;
+          }
+          await route.fallback();
+        });
+        await pill(page, "bbbbbbbbbb").click();
+        assert(await until(() => asked), "opening a key reads its model list");
+        assert(await panel(page, "bbbbbbbbbb").getByRole("button", { name: "mid", exact: true }).isDisabled());
+        await reveal(page, "aaaaaaaaaa");
+        await pill(page, "aaaaaaaaaa").click();
+        const unknown = await page.evaluate(() => t("Model support for this key is unknown"));
+        await panel(page, "aaaaaaaaaa").getByText(unknown, { exact: true }).waitFor();
+        const returned = page.waitForResponse((r) => r.url().endsWith("/api/provider/keylisted") && r.request().postDataJSON().account === "bbbbbbbbbb");
+        release();
+        await returned;
+        await panel(page, "aaaaaaaaaa").getByRole("button", { name: "mid", exact: true }).click();
+        assert.deepEqual(await chips(page, "aaaaaaaaaa"), ["big", "cheap", "mid*"]);
+        assert.deepEqual(errors, []);
+      });
+
       test(`${engine} ${lang} ${width}px: a key no list marks, and an account, tick every model shown`, async (t) => {
         const { page, errors } = await open(t, "Relay", ".editor .accts .acc");
         await reveal(page, "aaaaaaaaaa");
         await pill(page, "aaaaaaaaaa").click();
         assert.deepEqual(await chips(page, "aaaaaaaaaa"), ["big", "cheap", "mid"]);
+        const unknown = await page.evaluate(() => t("Model support for this key is unknown"));
+        await panel(page, "aaaaaaaaaa").getByText(unknown, { exact: true }).waitFor();
         await avail(page, "aaaaaaaaaa").click();
         assert(await until(async () => (await chips(page, "aaaaaaaaaa")).join() === "big*,cheap*,mid*"), `chips after: ${await chips(page, "aaaaaaaaaa")}`);
         assert(await saveOf(page, "aaaaaaaaaa").isEnabled());
+        assert.deepEqual(errors, []);
+      });
+
+      test(`${engine} ${lang} ${width}px: a known key’s All models keeps only its offered models without saving`, async (t) => {
+        const { page, errors, posts } = await open(t, "Relay", ".editor .accts .acc");
+        await pill(page, "bbbbbbbbbb").click();
+        const allName = await page.evaluate(() => t("All models"));
+        const all = panel(page, "bbbbbbbbbb").getByRole("button", { name: allName, exact: true });
+        await all.click();
+        assert.deepEqual(await chips(page, "bbbbbbbbbb"), ["big*", "cheap*", "mid"]);
+        assert.equal(posts.filter((x) => x.allow).length, 0, "All models must not clear a known key's restriction");
+        await saveOf(page, "bbbbbbbbbb").click();
+        assert(await until(() => posts.some((x) => x.allow)));
+        assert.deepEqual(posts.find((x) => x.allow).allow, ["big", "cheap"]);
+        assert.deepEqual(errors, []);
+      });
+
+      test(`${engine} ${lang} ${width}px: refresh updates the open picker and a saved unlisted pick can be removed`, async (t) => {
+        const { page, errors, posts } = await open(t, "Relay", ".editor .accts .acc");
+        const box = panel(page, "bbbbbbbbbb");
+        let refetched = false;
+        await page.route("**/api/provider/models", async (route) => {
+          refetched = true;
+          await route.fulfill({ json: { count: 4 } });
+        });
+        await page.route("**/api/provider/keylisted", async (route) => {
+          if (!refetched) return route.fallback();
+          await route.fulfill({ json: { models: ["mid"], known: true } });
+        });
+        await pill(page, "bbbbbbbbbb").click();
+        const missing = (id) => box.locator(".mchip.noapi").filter({ hasText: new RegExp(`^${id}$`) });
+        await missing("mid").waitFor();
+        await page.locator(".editor .fetch-models").first().click();
+        await missing("big").waitFor();
+        assert(await missing("big").isEnabled(), "keep a saved unlisted option removable");
+        await missing("big").click();
+        assert(await missing("big").isDisabled(), "once removed, it cannot be picked again");
+        await box.getByRole("button", { name: "mid", exact: true }).click();
+        await saveOf(page, "bbbbbbbbbb").click();
+        assert(await until(() => posts.some((x) => x.allow)));
+        assert.deepEqual(posts.find((x) => x.allow).allow, ["mid"]);
         assert.deepEqual(errors, []);
       });
 

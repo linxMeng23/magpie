@@ -4972,6 +4972,7 @@ body:not(.side-nav) #addSheet > .row-head.stuck::before { opacity: 1; box-shadow
 .mchip.auto { border-style: dashed; border-color: var(--muted); }
 /* listed on none of the APIs the provider has a URL for: not offered (#2094) */
 .mchip.noapi { opacity: .5; }
+.acct-models .mchip.noapi:not(.on)::before { content: "×"; visibility: visible; }
 /* an image model in the editor: listed, not picked */
 .mchip.ro, .mchip.ro:hover { cursor: default; color: var(--muted); border-color: var(--line); }
 .mchip.ro:active { transform: none; }

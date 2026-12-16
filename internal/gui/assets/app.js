@@ -14940,6 +14940,7 @@ function accountModelsDraft(p) {
 function acctOffered(p) { return [...new Set([...p.models.filter((m) => m.on).map((m) => m.id), ...mediaOn(p, "drawIds", "hiddenDrawers"), ...mediaOn(p, "filmIds", "hiddenVideomakers")])]; }
 async function saveAccountModelsDraft(body) {
   if (!body) return;
+  if (acctModels?.id === body.id && acctModels.isKey && acctModels.keyListed === undefined) throw new Error(t("Loading…"));
   await api("provider/accountmodels", body);
   acctModels = null;
 }
@@ -14957,7 +14958,7 @@ function accountModels(p, ref, isKey, name) {
   // the picker is acctmodels.js's: fetched while the row is drawn and
   // waited for on a click, so it opens whole, never empty then filled
   if (typeof window.acctModelsBox != "function") import("./acctmodels.js").catch(() => {});
-  pill.onclick = () => modDraw("acctModelsBox", () => import("./acctmodels.js"), () => { acctModels = open ? null : { id: p.id, ref, chosen: [...own] }; renderProviders(); }, statusErr);
+  pill.onclick = () => modDraw("acctModelsBox", () => import("./acctmodels.js"), () => { acctModels = open ? null : { id: p.id, ref, isKey, chosen: [...own] }; renderProviders(); }, statusErr);
   if (!open) return [pill, null];
   // the picker itself is acctmodels.js's
   const box = el("div", "acct-models");
