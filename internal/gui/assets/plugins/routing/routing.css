@@ -578,6 +578,8 @@ body.side-nav #view-groups:not(.rt-gfrom) .rt-gback { display: none; }
    (#2553, dumplings) */
 :is(.rt-req, .rt-probe) .to { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; color: var(--fg); padding: 1px 0 1px 6px; margin: -1px 0 -1px -6px; }
 :is(.rt-req, .rt-probe) .to .said { flex-shrink: 100000; min-width: min(9em, 60%); }
+:is(.rt-req, .rt-probe) .to.attempted { flex-wrap: wrap; row-gap: 1px; }
+:is(.rt-req, .rt-probe) .to .attempts { flex-basis: 100%; font-size: 10.5px; color: var(--muted); }
 :is(.rt-req, .rt-probe) .to .said.split { display: flex; }
 :is(.rt-req, .rt-probe) .to .said .who { flex: 0 1000 auto; min-width: 2.5em; }
 :is(.rt-req, .rt-probe) .to .said .mdl { flex: none; max-width: calc(100% - 2.5em); white-space: pre; }

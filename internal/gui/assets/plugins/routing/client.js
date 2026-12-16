@@ -5431,6 +5431,23 @@ function routingPage(part) {
     return how === "bad" || how === "gone";
   }
 
+  // Show the recorded attempts on a failed/retried row (#10027). Names
+  // come from the trace, never the requested target or an account/key id.
+  function rowAttempts(r, how) {
+    if (how !== "bad" && (how !== "moved" || !r.tries.some((tr) => tr.done && !tryOk(tr)))) return "";
+    if (!r.tries.length) return t("No attempt recorded");
+    const tries = r.tries.map((tr) => {
+      const id = tried(r, tr)?.provider || String(tr.id || "").split(/[@#/]/, 1)[0];
+      const provider = provById(id)?.name || id || t("Unknown");
+      const outcome = tr.fail || tr.status >= 400
+        ? failWord(tr.fail, tr.rest)
+        : tr.done && tr.status > 0 ? t("Succeeded") : t("Unknown");
+      const result = [tr.status, outcome].filter(Boolean).join(" · ");
+      return `${provider} / ${tr.model || t("Unknown")} (${result})`;
+    });
+    return t("Attempted: {tries}", { tries: tries.join("; ") });
+  }
+
   // a request's row's title: the way it went, to the one that took it
   // once it was rerouted — not the provider it resolved to first, which
   // the row no longer says (#337)
@@ -5878,20 +5895,21 @@ function routingPage(part) {
     if (r.tries.length > 1) meta.push(t("{n} tries", { n: r.tries.length }));
     const metrics = requestMetrics(r, how);
     // all the row says, and its titles
-    const title = reqTitle(r, how, tr);
+    const attempts = rowAttempts(r, how);
+    const title = reqTitle(r, how, tr) + (attempts ? "\n" + attempts : "");
     const sig = JSON.stringify([lang, said, how, title, r.time, r.agent, name, ag?.icon, r.model, r.provider, tagKind(r), r.effort,
       tr?.effort, tr?.picked, tr?.fixed, tr?.fast, r.tier, tr?.tier, tr?.tierServed, tr?.done, tr?.entry, tr?.entryWhy, tr?.swapped && tr.done && tryOk(tr) ? [tr.model, tr.served] : 0, tr?.routed && tr.done && tryOk(tr) ? tr.served : 0, tr?.done && tryOk(tr) ? tr.upstream : 0, meta, metrics, cost]);
-    s = { lang, shows, name, icon, cost, said, how, tr, ag, meta, metrics, title, sig };
+    s = { lang, shows, name, icon, cost, said, how, tr, ag, meta, metrics, title, attempts, sig };
     rowSaid.set(r, s);
     return s;
   }
   // rowOf: a request's row, kept while what it says is the same
   function rowOf(r) {
     const sel = String(pinned ? pinned.id === r.id : cur?.id === r.id);
-    const { said, how, tr, ag, meta, metrics, title, sig } = rowSays(r);
+    const { said, how, tr, ag, meta, metrics, title, attempts, sig } = rowSays(r);
     let x = reqRows.get(r.id);
     if (!x) {
-      const row = x = { sig, b: reqRow(r, said, how, tr, ag, meta, metrics, title) };
+      const row = x = { sig, b: reqRow(r, said, how, tr, ag, meta, metrics, title, attempts) };
       row.b.onclick = () => pick(row.r); // the request as it is when clicked
       reqRows.set(r.id, x);
       rowsMoved = true;
@@ -5902,7 +5920,7 @@ function routingPage(part) {
       // requests came (#3731, gpboyer2). Patched in place, as Context's
       // card is, only what it says changes.
       x.sig = sig;
-      const neu = reqRow(r, said, how, tr, ag, meta, metrics, title);
+      const neu = reqRow(r, said, how, tr, ag, meta, metrics, title, attempts);
       neu.setAttribute("aria-pressed", sel);
       morphRow(x.b, neu);
       rowsMoved = true;
@@ -6056,7 +6074,7 @@ function routingPage(part) {
       let p = probes.get(id);
       if (!p) {
         const [said, how, tr] = outcome(r), meta = r.tries.length > 1 ? [t("{n} tries", { n: r.tries.length })] : [];
-        const b = reqRow(probeOf(r), said, how, tr, agentOf(r.agent), meta, requestMetrics(r, how), "");
+        const b = reqRow(probeOf(r), said, how, tr, agentOf(r.agent), meta, requestMetrics(r, how), "", rowAttempts(r, how));
         p = el("div", b.className.replace(/^rt-req /, "rt-probe ") + " probe"); // not a row to anything that asks for one
         p.append(...b.childNodes);
         probes.set(id, p);
@@ -6231,7 +6249,7 @@ function routingPage(part) {
     const served = tr?.tierServed && tr.tierServed !== tr.tier ? t("Its reply said it ran at {tier}.", { tier: tr.tierServed }) : "";
     return served ? `${said}\n${served}` : said;
   }
-  function reqRow(r, said, how, tr, ag, meta, metrics, title) {
+  function reqRow(r, said, how, tr, ag, meta, metrics, title, attempts) {
     const b = el("button", "rt-req " + how);
     const when = el("span", "at", rowClock(r.time));
     const asked = el("span", "asked");
@@ -6290,6 +6308,10 @@ function routingPage(part) {
     if (tr?.swapped && tr.done && tryOk(tr)) to.append(swapTag(tr, true)); // beside the model asked for
     else if (tr?.routed && tr.done && tryOk(tr)) to.append(routedTag(tr));
     if (tr?.upstream && tr.done && tryOk(tr)) { to.append(upstreamTag(tr)); to.classList.add("upstreamed"); }
+    if (attempts) {
+      to.classList.add("attempted");
+      to.append(el("span", "attempts", attempts));
+    }
     const info = el("span", "meta");
     if (meta.length) info.append(el("span", "retry-count", meta.join(" · ")));
     info.append(...metrics.map((m) => metricElement(m, true)));
