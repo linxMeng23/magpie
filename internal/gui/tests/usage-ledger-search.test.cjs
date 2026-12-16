@@ -150,3 +150,48 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     });
   });
 }
+
+// In Requests, one reset clears the combined filters, not the date period.
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const [lang, width, label] of [["en", 1100, "Reset filters"], ["zh", 420, "重置筛选条件"]]) {
+    test(`${engine} ${lang}: reset the Requests filters together`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width, height: 800 }, locale: lang === "zh" ? "zh-CN" : "en-US", reducedMotion: "reduce" });
+      page.setDefaultTimeout(10000);
+      page.setDefaultNavigationTimeout(60000);
+      const asked = [];
+      await page.route("**/*", server(lang, "light", true, asked));
+      await page.goto("http://magpie.test/?view=usage");
+      await page.locator(":is(#usageTab .opt, .nav-s):visible").nth(1).click();
+      const status = page.locator("#ledStatus");
+      const search = page.locator("#ledQ");
+      const reset = page.getByRole("button", { name: label, exact: true });
+      await status.locator(".opt").first().waitFor();
+      assert.equal(await reset.count(), 0, "no reset when nothing is filtered");
+      const period = asked.at(-1).get("period");
+      const next = (pick) => page.waitForResponse((r) => {
+        const u = new URL(r.url());
+        return u.pathname === "/api/usage/requests" && pick(u.searchParams);
+      });
+      const failed = next((q) => q.has("failed"));
+      await status.locator(".opt").nth(1).click();
+      await failed;
+      await search.fill("tavily");
+      const both = next((q) => q.get("q") === "tavily" && q.has("failed"));
+      await search.press("Enter");
+      await both;
+      assert.equal(await reset.count(), 1, "one reset button for both active filters");
+
+      const cleared = next((q) => !q.has("failed") && !q.has("q"));
+      await reset.click();
+      const params = new URL((await cleared).url()).searchParams;
+      assert.equal(params.get("period"), period, "date range survives");
+      assert.equal(params.get("offset"), "0", "returns to first page");
+      assert.equal(await search.inputValue(), "");
+      await page.waitForFunction(() => document.querySelector("#ledStatus .opt")?.classList.contains("on"));
+      await reset.waitFor({ state: "hidden" });
+      assert.equal(await search.evaluate((e) => e === document.activeElement), true);
+    });
+  }
+}
