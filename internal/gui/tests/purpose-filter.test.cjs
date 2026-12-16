@@ -287,11 +287,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await click(page, page.locator("#rtPurpose"));
       const view = await page.locator("#view-routing").boundingBox();
       await page.mouse.move(view.x + 10, view.y + 80);
-      // a scroll closes it: down first if the view is at its top, and to the top again
-      if (!(await page.locator("#view-routing").evaluate((e) => e.scrollTop))) await page.mouse.wheel(0, 200);
-      await page.mouse.wheel(0, -2000);
+      // Scroll toward available room and check the menu, not where the
+      // view lands. Tucking the Routing stage can change the scroll range.
+      const top = await page.locator("#view-routing").evaluate((e) => e.scrollTop);
+      await page.mouse.wheel(0, top > 1 ? -2000 : 200);
       await menu.waitFor({ state: "detached" });
-      await page.waitForFunction(() => document.querySelector("#view-routing").scrollTop === 0);
+      assert.equal(await page.locator("#rtPurpose").getAttribute("aria-expanded"), "false");
       await click(page, page.locator("#rtPurpose"));
       await title.click();
       await unmarked.click();
