@@ -23,6 +23,7 @@ function serve(lang, posts) {
   const providers = { providers: [
     { ...base, id: "picked", name: "Picked", chat: U, responses: U, baseAPI: "responses" },
     { ...base, id: "older", name: "Older", chat: U, responses: U },
+    { ...base, id: "gemini", name: "Gemini Relay", gemini: "https://gemini.example.com/v1beta", responses: "https://gemini.example.com/v1beta", baseAPI: "gemini" },
     { ...base, id: "plain", name: "Plain", chat: U, responses: "" },
   ], presets: [], excluded: [], gateway: { running: true, window: true } };
   return async (route) => {
@@ -79,6 +80,30 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       // saved before the pick was kept: the first API with a URL, as before
       await open("older");
       assert.equal(await on(), L.openai);
+
+      // Selecting Gemini only chooses its editor field: another configured
+      // URL is visible by protocol name, even with More endpoints closed.
+      await open("gemini");
+      const summary = ed.locator(".ep-configured");
+      await summary.waitFor();
+      const apis = (names) => page.evaluate(([k, apis]) => t(k, { apis }), [
+        "Configured upstream APIs: {apis}. The selector chooses which URL to edit.", names,
+      ]);
+      const expected = await apis("Responses · Gemini");
+      await page.waitForFunction((expected) => document.querySelector(".ep-configured")?.textContent === expected, expected);
+      assert.equal(await ed.locator('.base-apis .on').getAttribute("data-api"), "gemini");
+      assert.doesNotMatch(await summary.textContent(), /example\.com/);
+      await ed.locator('.base-apis .opt[data-api="responses"]').click();
+      assert.equal(await summary.textContent(), expected, "editing another protocol does not drop either configured URL");
+      assert.equal(await ed.locator(".base-url").inputValue(), "https://gemini.example.com/v1beta");
+      await ed.locator(".base-url").fill("");
+      assert.equal(await summary.textContent(), await apis("Gemini"), "clearing only Responses keeps Gemini in the summary");
+      assert.equal(posts.filter((p) => p.path === "/api/provider/save").length, 0, "the summary does not change saved settings");
+
+      // Restore the fixture before the test moves to the next provider.
+      await ed.locator(".base-url").fill("https://gemini.example.com/v1beta");
+      await ed.locator('.base-apis .opt[data-api="gemini"]').click();
+      assert.equal(await summary.textContent(), expected);
 
       // OpenAI Responses picked with no URL of its own: said, nothing sent
       await open("plain");

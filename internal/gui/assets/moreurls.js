@@ -7,7 +7,19 @@
 // app.js imports this as the fold is drawn, so it weighs nothing on the
 // core. The media pair goes into the draft only once changed: a save that
 // leaves it out keeps what was saved.
-window.moreURLFields = function (p) {
+window.moreURLFields = function (p, ed) {
+  const d = draft;
+  const urls = el("div", "hint ep-configured");
+  // Only list the protocols, not the URLs. The active option selects an
+  // editor field; the other configured endpoints remain in the draft.
+  d.urlAPIs = () => {
+    const apis = PROTOS.filter(([k]) => (d[k] || "").trim()).map(([, name]) => name);
+    urls.textContent = apis.length ? t("Configured upstream APIs: {apis}. The selector chooses which URL to edit.", { apis: apis.join(" · ") }) : "";
+    urls.hidden = !apis.length;
+  };
+  ed.querySelector(".base-url").after(urls);
+  ed.addEventListener("input", (e) => { if (e.target.type === "url") d.urlAPIs(); });
+  d.urlAPIs();
   const mu = input(draft.modelsURL, "https://…/v1/models", "url");
   mu.oninput = () => { draft.modelsURL = mu.value; };
   const u = input(draft.mediaURL ?? p?.mediaURL ?? "", "https://…/v3", "url");
