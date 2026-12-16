@@ -472,6 +472,19 @@
 .rt-gacts > * { flex: none; }
 .rt-gacts > * + * { margin-left: 4px; }
 .rt-gacts > .rt-gnew { margin-left: 8px; }
+/* On a narrow page the toolbar's actions can take a second line
+   without pushing New group past the edge. Viewport sizing covers the
+   first paint before the page's measured width class is set (#10282). */
+.rt-gpage.max520 { --rt-gtools-wrap: wrap; --rt-gtools-display: flex; }
+@media (max-width: 560px) {
+  .rt-gpage { --rt-gtools-wrap: wrap; --rt-gtools-display: flex; }
+}
+.rt-gsec > .row-head:first-child { flex-wrap: var(--rt-gtools-wrap, nowrap); row-gap: 5px; }
+.rt-gacts:not(.afloat) {
+  display: var(--rt-gtools-display, contents);
+  max-width: 100%; flex-wrap: wrap; justify-content: flex-end; row-gap: 4px;
+}
+
 /* scrolled out of sight beside the sidebar, the buttons show in the title
    bar's room between the page's name and its icons, as the Add sheet's
    tools do (client.js gActs, app.js tools) */
