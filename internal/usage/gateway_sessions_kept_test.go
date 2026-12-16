@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"testing"
 	"time"
-	"unsafe"
 )
 
 // The kept projection holds each session's days and models in lists of
@@ -46,29 +45,30 @@ func TestGatewayProjectionKeepsNoSpareRoom(t *testing.T) {
 	gatewayCache.Lock()
 	gatewayCache.entry = nil
 	gatewayCache.Unlock()
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
 	e := gatewayProjection()
-	runtime.GC()
-	runtime.ReadMemStats(&after)
-	kept := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	tight := func(where string, s GatewaySession) {
+		t.Helper()
+		if cap(s.Daily) != len(s.Daily) || cap(s.Models) != len(s.Models) {
+			t.Fatalf("%s %q: days len/cap %d/%d, models %d/%d", where, s.ID, len(s.Daily), cap(s.Daily), len(s.Models), cap(s.Models))
+		}
+	}
 	items, models := 0, 0
+	widths := map[int]bool{}
 	for _, s := range e.sessions {
 		items += len(s.Daily)
 		models += len(s.Models)
+		tight("projection", s)
+		// Check each fixture width before the projection clips the lists.
+		// Clipping protects callers from overwriting shared slots but
+		// cannot free space append left in the backing array.
+		if !widths[len(s.Models)] {
+			widths[len(s.Models)] = true
+			tight("built session", countedOn(s).session())
+		}
 	}
-	if len(e.sessions) != sessionCount || items != sessionCount*days*3 {
-		t.Fatalf("%d sessions, %d days", len(e.sessions), items)
+	if len(e.sessions) != sessionCount || items != sessionCount*days*3 || models != sessionCount*3 || len(widths) != 5 {
+		t.Fatalf("%d sessions, %d days, %d models across %d widths", len(e.sessions), items, models, len(widths))
 	}
-	// the lists themselves, and the sessions' list and index beside them
-	lists := int64(items)*int64(unsafe.Sizeof(GatewayDayUsage{})) + int64(models)*int64(unsafe.Sizeof(GatewayModel{}))
-	beside := int64(sessionCount) * (int64(unsafe.Sizeof(GatewaySession{})) + 64)
-	t.Logf("the projection keeps %d bytes; its days and models are %d, its list and index ~%d", kept, lists, beside)
-	if kept > lists*13/10+beside {
-		t.Fatalf("the projection keeps %d bytes for %d bytes of days and models", kept, lists)
-	}
-	runtime.KeepAlive(e)
 }
 
 // ForgetGatewaySessions hands back what the projection kept, and the next
