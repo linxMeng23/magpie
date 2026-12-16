@@ -93,7 +93,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const missing = await page.evaluate(() => [
           "Stays", "Auto", "Session", "Within a turn", "Off", "unsaved", "Made when the provider is saved; Cancel drops it",
           "A conversation stays with the account or key that answered it while what the vendor cached of it is worth keeping — within a turn always, across turns while it's fresh.",
-          "A conversation stays with the account or key that answered it for the whole session, while it can answer.",
+          "Stays with the account or key that answered it while it can answer. Quota first, Least used first and Use before expiry spread new sessions.",
           "A conversation stays put within a turn, while the agent sends tool results back; when you speak again, routing decides afresh.",
           "Every request is routed afresh, whoever answered its conversation before.",
         ].filter((k) => !I18N.zh[k]));

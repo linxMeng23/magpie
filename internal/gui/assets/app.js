@@ -12510,10 +12510,10 @@ const routingsOf = (p) => [...ROUTINGS, ...jsRoutings(p.routing || "")];
 // as on the Routing page's list of these (routing/client.js AFF_OPTS)
 const STAYS = [
   ["", "Auto", "A conversation stays with the account or key that answered it while what the vendor cached of it is worth keeping — within a turn always, across turns while it's fresh."],
-  ["session", "Session", "A conversation stays with the account or key that answered it for the whole session, while it can answer."],
+  ["session", "Session", "Stays with the account or key that answered it while it can answer. Quota first, Least used first and Use before expiry spread new sessions."],
   ["turn", "Within a turn", "A conversation stays put within a turn, while the agent sends tool results back; when you speak again, routing decides afresh."],
   ["off", "Off", "Every request is routed afresh, whoever answered its conversation before."],
-  ["strict", "Strict", "A conversation stays with the account or key that answered it and never moves to another, even past its usage cap: when that one is rate limited or out of quota, the error goes to the agent. New conversations are routed as usual."],
+  ["strict", "Strict", "Never leaves its first account or key, even when rate limited, out of quota or past its cap; its errors go to the agent. Quota first, Least used first and Use before expiry spread new sessions."],
 ];
 // one rate limited with quota left keeps its place or goes to the back
 // (provider.Sink, as routing/client.js SINK_OPTS)
