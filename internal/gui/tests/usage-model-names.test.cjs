@@ -49,14 +49,14 @@ function ledger(q) {
   };
 }
 
-function server(lang, asked) {
+function server(lang, asked, response = ledger) {
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:false};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
-    if (url.pathname === "/api/usage/requests") { asked.push(url.searchParams); return json(ledger(url.searchParams)); }
+    if (url.pathname === "/api/usage/requests") { asked.push(url.searchParams); return json(response(url.searchParams)); }
     if (url.pathname === "/api/usage/requests/content") return json({ found: false, why: "read" });
     if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/usage") return json({ calls: 0, errors: 0, input: 0, output: 0, reasoning: 0, unpriced: 0, cost: 0, bucket: "day", series: [], agents: [], models: [], path: "" });
@@ -138,4 +138,42 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       });
     }
   });
+}
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const lang of ["en", "zh"]) {
+    test(`${engine} ${lang}: a Devin session's recorded model does not impersonate a requested model`, async (t) => {
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const p = await browser.newPage({ viewport: { width: 1100, height: 800 }, reducedMotion: "reduce" });
+      p.setDefaultTimeout(4000);
+      p.setDefaultNavigationTimeout(60000);
+      await p.addInitScript(() => localStorage.setItem("magpie.usageTab", "requests"));
+      const local = { ...ROWS[0], route_id: 0, agent: "devin", agentName: "Devin", source: "log",
+        model: "swe-2-1", served: "swe-2-1", req: "", req_name: "", provider: "session-unknown",
+        providerName: "Local session", effort: "high", cost: null, priced: false };
+      const rows = [
+        local, { ...local, req: "asked-explicitly" }, { ...local, model: "", served: "" },
+        { ...local, agent: "other" }, { ...local, source: "", route_id: 1010 },
+      ].map((r, i) => ({ ...r, rid: "devin-fixture-" + i, t: new Date(now - (i + 1) * 60e3).toISOString() }));
+      await p.route("**/*", server(lang, [], (q) => ({ ...ledger(q), rows, total: rows.length })));
+      await p.goto("http://magpie.test/?view=usage");
+      const visible = p.locator("#ledWrap tbody tr.led-row");
+      await visible.last().waitFor();
+      const names = await visible.evaluateAll((rs) => rs.map((r) => {
+        const req = r.querySelector("td.model");
+        return [req.textContent, req.title, r.querySelector("td.where .where-name").textContent,
+          r.className];
+      }));
+      const zh = lang === "zh";
+      assert.equal(names[0][0], zh ? "已记录：swe-2-1" : "Recorded: swe-2-1");
+      assert.match(names[0][1], zh ? /未单独记录请求模型/ : /requested model was not recorded separately/);
+      assert.equal(names[0][2], zh ? "本地会话" : "Local session");
+      assert.equal(names[1][0], "asked-explicitly");
+      assert.equal(names[1][1], "asked-explicitly");
+      assert.equal(names[2][0], "—");
+      assert.equal(names[2][1], await p.evaluate(() => t("Not recorded")));
+      assert.deepEqual(names.slice(3).map((x) => x[0]), ["—", "—"]);
+    });
+  }
 }
