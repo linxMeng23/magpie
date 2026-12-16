@@ -12,7 +12,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
-const assets = path.resolve(__dirname, "../assets");
+const assets = path.resolve(__dirname, process.env.MAGPIE_ASSETS || "../assets");
 const HOME = "/Users/me";
 const agent = (id, name, icon) => ({ id, name, icon, skills: `${HOME}/.${id}/skills`, mcp: `${HOME}/.${id}/mcp.json` });
 
@@ -105,5 +105,59 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await ctx.close();
       });
     }
+  });
+}
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": Skills Contents jumps to a collapsed part and follows text filtering", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const ctx = await browser.newContext({ viewport: { width: 420, height: 760 }, reducedMotion: "reduce", locale: "en-US" });
+    t.after(() => ctx.close());
+    await ctx.addInitScript(() => {
+      localStorage.setItem("magpie.libTab", "skills");
+      localStorage.setItem("magpie.libSkillFolds", JSON.stringify({
+        "gh:early/kit": true, "gh:target/kit": true, "gh:target/kit\nfirst": true, "gh:target/kit\nsecond": true
+      }));
+    });
+    const page = await ctx.newPage(), errors = [];
+    page.setDefaultTimeout(5000);
+    page.on("pageerror", (e) => errors.push(e.message));
+    const many = (repo, folder, n) => Array.from({ length: n }, (_, i) => ({
+      name: `${folder}-${i}`, repo, kind: "github", description: folder, agents: ["claude"],
+      source: `https://github.com/${repo}/tree/main/${folder}/${i}`,
+    }));
+    const state = { lib: {
+      dir: HOME + "/.magpie/library", backups: HOME + "/.magpie/backups", home: HOME,
+      agents: [agent("claude", "Claude Code", "claudecode-color")],
+      instructions: { agents: [], sets: [] }, servers: [], foundServers: [], projects: [], foundSkills: [], problems: [],
+      skills: [...many("early/kit", "other", 1), ...many("target/kit", "first", 16), ...many("target/kit", "second", 16)],
+    } };
+    await page.route("**/*", server("en", state));
+    await page.goto("http://magpie.test/");
+    await page.locator('button[data-view="library"]').click();
+    const view = page.locator("#view-library");
+    const index = view.getByRole("button", { name: "Contents", exact: true });
+    const menu = page.getByRole("menu", { name: "Contents" }).or(page.locator(".proto-menu"));
+    await index.press("Enter");
+    const options = menu.getByRole("menuitemradio");
+    assert.deepEqual(await options.allTextContents(), ["early/kit · 1", "target/kit · 32", "↳ first · 16", "↳ second · 16"]);
+    await menu.getByRole("menuitemradio", { name: "↳ second · 16", exact: true }).press("Enter");
+    await menu.waitFor({ state: "detached" });
+    const heights = await view.locator(".lib-subhead").filter({ hasText: "second" }).evaluate((row) => {
+      const head = document.querySelector(".lib-head");
+      return row.getBoundingClientRect().top - head.getBoundingClientRect().bottom;
+    });
+    assert.ok(heights >= 0 && heights < 30, `target section is below the sticky header: ${heights}px`);
+    assert.equal(await view.locator('.lib-group[data-group="gh:early/kit"] .lib-skill').count(), 0);
+    assert.equal(await view.locator('.lib-group[data-group="gh:target/kit"] .lib-skill .name').filter({ hasText: /^first-/ }).count(), 0);
+    await index.press("Enter");
+    assert.equal(await menu.getByRole("menuitemradio", { name: "↳ second · 16", exact: true }).getAttribute("aria-checked"), "true");
+    await page.keyboard.press("Escape");
+    await view.locator(".lib-skillq").fill("first-");
+    await page.waitForFunction(() => !document.querySelector('.lib-group[data-group="gh:early/kit"]'));
+    await index.press("Enter");
+    assert.deepEqual(await options.allTextContents(), ["target/kit · 16", "↳ first · 16"]);
+    assert.deepEqual(errors, []);
   });
 }

@@ -1539,7 +1539,7 @@ magpie.plugin("library", (ctx) => {
   // the tabs and the Library folder; without the library yet (lib is null
   // while it loads) the tabs have no counts and the folder waits
   // the one drawn last is the one watched for its height (headRoom, #8669)
-  let heldHead;
+  let heldHead, skillsIndexButton, skillsIndex = [];
   function libHead(counts, on = tab) {
     const head = el("div", "lib-head");
     if (heldHead) headRoom.unobserve(heldHead);
@@ -1552,6 +1552,14 @@ magpie.plugin("library", (ctx) => {
     // the buttons keep together at the end, on a line of their own when the
     // window is too narrow for the tabs and them
     const acts = el("span", "lib-headacts");
+    skillsIndexButton = null;
+    skillsIndex = [];
+    if (lib && tab === "skills") {
+      skillsIndexButton = menuButton(t("Contents"), "lib-skill-index", openSkillsIndex);
+      skillsIndexButton.setAttribute("aria-label", t("Contents"));
+      skillsIndexButton.hidden = true;
+      acts.append(skillsIndexButton);
+    }
     // The market sits under everything the tab lists, many screens down with
     // dozens of skills (#1348): the strip that stays at the top goes to it.
     if (lib && (tab === "mcp" || tab === "skills")) {
@@ -9552,7 +9560,7 @@ magpie.plugin("library", (ctx) => {
     const cards = [];
     const single = groups.length === 1;
     const redraw = () => { drawSkills(box, all); };
-    const shown = [];
+    const shown = [], index = [];
     for (const g of groups) {
       const hits = hitsOf(g);
       if (!hits.length) continue;
@@ -9572,11 +9580,77 @@ magpie.plugin("library", (ctx) => {
         card.append(w.el);
         cards.push(card);
       } else cards.push(groupCard(g, hits, all, folded, narrow, w, redraw));
+      if (g.key !== "flat" && (!single || g.parts)) {
+        const here = cards[cards.length - 1];
+        index.push({ key: g.key, group: g.key, name: g.mine || repoLabel(g.repo) || t("On this computer"),
+          n: hits.length, top: () => here.getBoundingClientRect().top });
+        if (g.parts) {
+          const visible = new Set(hits);
+          for (const part of g.parts) {
+            const n = part.skills.filter((s) => visible.has(s)).length;
+            const key = g.key + "\n" + part.key;
+            if (n) index.push({ key, group: g.key, part: part.key, name: part.label, n,
+              top: () => w && here.contains(w.el) ? w.partTop(part.key) : null });
+          }
+        }
+      }
     }
     if (!cards.length) cards.push(el("div", "list lib-none", q ? t("No skill matches “{q}”.", { q: skillQuery.trim() }) : t("{agent} has none of the library's skills.", { agent: nameOf(skillAgent) })));
     box.replaceChildren(...cards);
+    skillsIndex = index;
+    if (skillsIndexButton) skillsIndexButton.hidden = skillsIndex.length < 2;
+    paintSkillsIndex();
     paintFoldAll(shown, narrow);
     if (box.isConnected) { syncLists(); if (picking) syncPicks(); } // the bar's All counts what the filter shows
+  }
+
+  function activeSkillSection() {
+    const edge = (heldHead?.getBoundingClientRect().bottom || 0) + 9;
+    let active = skillsIndex[0];
+    for (const entry of skillsIndex) {
+      const top = entry.top();
+      if (top == null) continue; // a part of a collapsed group
+      if (top > edge) break;
+      active = entry;
+    }
+    return active;
+  }
+
+  function paintSkillsIndex() {
+    if (!skillsIndexButton || skillsIndexButton.hidden) return;
+    const name = activeSkillSection()?.name;
+    const title = name ? t("Contents") + " · " + name : t("Contents");
+    if (skillsIndexButton.title !== title) {
+      skillsIndexButton.title = title;
+      skillsIndexButton.firstElementChild.textContent = title;
+    }
+  }
+
+  function openSkillsIndex() {
+    const b = skillsIndexButton;
+    if (b.classList.contains("open")) return closeProtoMenu();
+    const options = skillsIndex.map((item) => ({ v: item.key, literalName: true,
+      name: (item.part === undefined ? "" : "↳ ") + item.name + " · " + item.n.toLocaleString(intlLang()) }));
+    openProtoMenu(b, options, activeSkillSection()?.key, (key, ev) => {
+      const item = skillsIndex.find((x) => x.key === key);
+      if (!item || !drawn?.box.isConnected || !window.scrollOnPurpose?.(ev, 1500)) return;
+      if (skillQuery.trim() || skillAgent) {
+        unfiltered.delete(item.group);
+        unfiltered.delete(item.key);
+      } else {
+        folds[item.group] = false;
+        folds[item.key] = false;
+        saveFolds();
+      }
+      drawSkills(drawn.box, skillAgents());
+      const top = skillsIndex.find((x) => x.key === key)?.top();
+      if (top == null) return;
+      const edge = heldHead.getBoundingClientRect().bottom;
+      // Like Discover's jump, align just below the sticky Library strip.
+      page.scrollTo({ top: page.scrollTop + top - edge - 8, behavior: "auto" });
+      b.focus({ preventScroll: true });
+      queueLists();
+    }, "Contents", "", "right");
   }
 
   // A group's list: its skills, or its parts, each a heading over its own.
@@ -9590,7 +9664,7 @@ magpie.plugin("library", (ctx) => {
       if (!ph.length) continue;
       const fk = g.key + "\n" + p.key;
       const folded = filtering ? unfiltered.has(fk) : folds[fk] ?? g.skills.length > MANY;
-      items.push({ key: ["p", p.key, folded, filtering, ph.length].join("\n"), h: SUB_H, make: () => partHead(g, p, ph, folded, filtering, fk, redraw, all) });
+      items.push({ key: ["p", p.key, folded, filtering, ph.length].join("\n"), part: p.key, h: SUB_H, make: () => partHead(g, p, ph, folded, filtering, fk, redraw, all) });
       if (!folded) for (const s of ph) items.push(row(s));
     }
     return items;
@@ -10178,6 +10252,7 @@ magpie.plugin("library", (ctx) => {
       if (!w.el.isConnected) { if (w.shown) lists.delete(w); continue; } // its page is gone; one drawn again comes back
       if (!w.full()) w.sync(vp ||= page.getBoundingClientRect());
     }
+    paintSkillsIndex();
   }
   const queueLists = () => { if (!listFrame) listFrame = requestAnimationFrame(syncLists); };
   // and while the page scrolls, its lists say so (library.css, .scrolling)
@@ -10230,6 +10305,7 @@ magpie.plugin("library", (ctx) => {
     box.append(above, below);
     let items = [], tops = [0], from = 0, to = 0;
     let live = new Map(); // key → its row, for the items from…to
+    const parts = new Map();
     // placed: drawn where the view is since the items were set. A list set
     // before its page was in the window (render) has only its first rows,
     // and its first look at the view is a placing, not a scroll that
@@ -10237,6 +10313,14 @@ magpie.plugin("library", (ctx) => {
     // 150 skills before the tab's first frame (gandli on X)
     let placed = false;
     const w = { el: box, shown: false };
+    w.partTop = (part) => {
+      const i = parts.get(part);
+      if (i === undefined) return null;
+      const row = live.get(items[i].key);
+      if (row?.isConnected) return row.getBoundingClientRect().top;
+      const r = box.getBoundingClientRect();
+      return r.top + tops[i] * (r.height / tops[items.length]);
+    };
     // the first item whose bottom is below y
     const at = (y) => {
       let lo = 0, hi = items.length;
@@ -10295,7 +10379,11 @@ magpie.plugin("library", (ctx) => {
     w.set = (next) => {
       items = next;
       tops = [0];
-      for (const it of items) tops.push(tops[tops.length - 1] + it.h);
+      parts.clear();
+      for (const [i, it] of items.entries()) {
+        tops.push(tops[i] + it.h);
+        if (it.part !== undefined) parts.set(it.part, i);
+      }
       // placed, what's near the view; until then the first rows, enough for one
       placed = false;
       if (box.isConnected && !page.hidden) w.sync(page.getBoundingClientRect(), true);
