@@ -10648,6 +10648,7 @@ function drawEditor(p, presetID) {
     const eps = el("div");
     eps.style.display = "contents";
     fillEndpoints = () => {
+      draft.urlAPIs?.();
       eps.replaceChildren();
       const add = (label, key, ph, hint) => {
         if (apiField[draft.api] === key) return;
@@ -10670,7 +10671,7 @@ function drawEditor(p, presetID) {
     mu.hidden = 1;
     inner.append(mu);
     // an editor put away before it loads has no draft to draw from
-    import("./moreurls.js").then(() => { if (mu.isConnected && draft) mu.replaceWith(...moreURLFields(p)); }, () => {});
+    import("./moreurls.js").then(() => { if (mu.isConnected && draft) mu.replaceWith(...moreURLFields(p, ed)); }, () => {});
     const cat = input(draft.catalog, t("models.dev ids, e.g. openai, deepseek"));
     cat.oninput = () => { draft.catalog = cat.value; };
     inner.append(...field(t("Catalog"), cat, t("Display names, reasoning levels and list prices for the models; for a gateway that serves several vendors, list them all, first match wins")));
