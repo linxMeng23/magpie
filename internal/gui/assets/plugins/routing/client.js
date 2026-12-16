@@ -2133,11 +2133,15 @@ function routingPage(part) {
       : tr.credits && tr.status < 400
       ? t("Its allowance had just run out and it was refused, so it was asked again at once to spend its credits.") + " "
       : "";
-    if (tr.status < 400 && tr.fail)
-      return tr.rest
-        ? t("{who} began answering, then broke off · {fail}. {agent} got what was said before the error; {how}, so {agent}'s next request goes to another first.",
-          { who: name, fail: failWord(tr.fail, tr.rest), how: restHow(tr.rest, at(tr.start) + (tr.ms || 0)), agent })
-        : t("{who} began answering, then broke off. {agent} got what was said before the error; the conversation isn't kept on {who} for its next request.", { who: name, agent });
+    if (tr.status < 400 && tr.fail) {
+      if (!tr.rest)
+        return t("{who} began answering, then broke off. {agent} got what was said before the error; the conversation isn't kept on {who} for its next request.", { who: name, agent });
+      const words = { who: name, fail: failWord(tr.fail, tr.rest), how: restHow(tr.rest, at(tr.start) + (tr.ms || 0)), agent };
+      const other = r.order.some((x) => seat(x) !== seat(w || tr));
+      return other
+        ? t("{who} began answering, then broke off · {fail}. {agent} got what was said before the error; {how}, so {agent}'s next request goes to another first.", words)
+        : t("{who} began answering, then broke off · {fail}. {agent} got what was said before the error; {how}. No other candidate was listed for this request.", words);
+    }
     if (tr.status < 400) {
       const tk = (r.tokens ? " · " + t("{n} tokens", { n: tokens(r.tokens) }) : "") + firstNote(r, tr);
       return spent + (i > 0

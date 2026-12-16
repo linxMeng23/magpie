@@ -21,7 +21,7 @@ const key = { id: "codex", provider: "openai", name: "Codex", kind: "provider", 
 // rows, so the stage above holds still)
 const broke = {
   id: 100, seq: 100, time: at(0), agent: "codex", model: "openai/gpt-6-luna", provider: "openai", error: "Unable to reach the model provider",
-  order: [key], tries: [{ id: key.id, model: key.model, start: at(0), done: true, status: 200, fail: "other", ms: 24360, ttft: 24359 }],
+  order: [key], tries: [{ id: key.id, model: key.model, start: at(0), done: true, status: 200, fail: "other", ms: 24360, ttft: 24359, rest: { by: "backoff", until: new Date(now.getTime() + 24360).toISOString(), failures: 1 } }],
   done: true, status: 200, ms: 24360, ttft: 24359, tokens: 12000, out: 200,
 };
 const answered = (id, i) => ({
@@ -34,7 +34,11 @@ const noted = {
   order: [key], tries: [{ id: key.id, model: key.model, start: at(0), done: true, status: 200, ms: 5, ttft: 5 }],
   done: true, status: 200, ms: 5, ttft: 5, tokens: 30, out: 20,
 };
-const routes = [noted, broke, answered(98, 2), answered(97, 3), answered(96, 4)];
+const alternate = {
+  ...broke, id: 99, seq: 99, time: at(1),
+  status: 200, order: [key, { ...key, id: "other", name: "Other account" }],
+};
+const routes = [noted, broke, alternate, answered(98, 2), answered(97, 3), answered(96, 4)];
 
 function serve(lang) {
   const state = { agents: [{ id: "codex", name: "Codex", path: "/test/config.toml", fields: [] }], profiles: [], settings: { lang, theme: "light" } };
@@ -62,8 +66,8 @@ function serve(lang) {
 }
 
 const want = {
-  en: { broke: /began answering, then broke off/ },
-  zh: { broke: /开始回答后中断/ },
+  en: { broke: /began answering, then broke off/, single: /No other candidate was listed/, retry: /next request goes to another first/ },
+  zh: { broke: /开始回答后中断/, single: /这次请求未列出其他候选/, retry: /下一次请求会先交给其他成员/ },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
@@ -95,6 +99,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       // its story says it began answering and broke off
       const story = await page.locator(".rt-steps").textContent();
       assert.match(story, want[lang].broke, story);
+      assert.match(story, want[lang].single, story);
+      assert.doesNotMatch(story, want[lang].retry, story);
+      await page.locator(".rt-req").nth(2).click();
+      const multi = await page.locator(".rt-steps").textContent();
+      assert.match(multi, want[lang].retry, multi);
       assert.deepEqual(errors, []);
     });
   }
