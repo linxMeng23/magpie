@@ -90,15 +90,23 @@ func TestArchivePreviewAndDownload(t *testing.T) {
 		t.Fatalf("download %d %q, %d of %d bytes", rec.Code, rec.Header().Get("Content-Disposition"), rec.Body.Len(), len(obj))
 	}
 
-	for _, want := range []string{"magpie-request-2026-10-02-101010-00000000000000aa.json", "magpie-request-2026-10-02-101010-00000000000000aa-2.json"} {
+	for i, want := range []string{"magpie-request-2026-10-02-101010-00000000000000aa.json", "magpie-request-2026-10-02-101010-00000000000000aa-2.json"} {
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/archive/export"+archiveQuery, strings.NewReader("{}")))
+		r := httptest.NewRequest("POST", "/api/archive/export"+archiveQuery, strings.NewReader("{}"))
+		saved := filepath.Join(os.Getenv("HOME"), "Downloads", want)
+		shown := filepath.Join("~", "Downloads", want)
+		if i == 1 {
+			// ownWindow marks native Windows requests with its transport scheme.
+			r = r.WithContext(context.WithValue(r.Context(), windowSchemeKey{}, "http"))
+			shown = saved
+		}
+		h.ServeHTTP(rec, r)
 		var out struct{ Path string }
 		json.Unmarshal(rec.Body.Bytes(), &out)
-		if rec.Code != 200 || filepath.Base(out.Path) != want {
+		if rec.Code != 200 || out.Path != shown {
 			t.Fatalf("export %d %s", rec.Code, rec.Body)
 		}
-		got, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), "Downloads", want))
+		got, err := os.ReadFile(saved)
 		if err != nil || !bytes.Equal(got, obj) {
 			t.Fatalf("saved %d of %d bytes: %v", len(got), len(obj), err)
 		}
@@ -191,5 +199,35 @@ func TestArchiveSwitchKeepsOnThisComputer(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest("POST", "/api/settings/archive", strings.NewReader(`{"on":false}`)))
 	if s := settings.Load(); rec.Code != 200 || s.RequestArchiveLocal {
 		t.Fatalf("off: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The native Windows transport may show the actual path even when Downloads
+// is redirected. A network URL using HTTP is not that private transport and
+// keeps the same response it returned before (#6809).
+func TestDownloadStatusPath(t *testing.T) {
+	home := sandboxHome(t)
+	file := "example.json"
+	for _, loc := range []struct{ name, path, old string }{
+		{"home", filepath.Join(home, "Downloads", file), filepath.Join("~", "Downloads", file)},
+		{"redirected", filepath.Join(t.TempDir(), file), ""},
+	} {
+		t.Run(loc.name, func(t *testing.T) {
+			old := loc.old
+			if old == "" {
+				old = loc.path
+			}
+			r := httptest.NewRequest("POST", "http://localhost/api/archive/export", nil)
+			r.Header.Set("X-Magpie-Window-Scheme", "http")
+			if got := downloadStatusPath(r, loc.path); got != old {
+				t.Fatalf("ordinary HTTP path = %q, want %q", got, old)
+			}
+			for _, native := range []struct{ scheme, want string }{{"wails", old}, {"http", loc.path}} {
+				q := r.WithContext(context.WithValue(r.Context(), windowSchemeKey{}, native.scheme))
+				if got := downloadStatusPath(q, loc.path); got != native.want {
+					t.Errorf("native %q path = %q, want %q", native.scheme, got, native.want)
+				}
+			}
+		})
 	}
 }

@@ -379,7 +379,7 @@ func sessionRoutes(mux *http.ServeMux, w Windows) {
 			fail(rw, err)
 			return
 		}
-		writeJSON(rw, map[string]any{"path": tilde(path)})
+		writeJSON(rw, map[string]any{"path": downloadStatusPath(r, path)})
 	})
 	// terminal opens Terminal on a session's resume command, or, with In, on
 	// the command that carries it on in that other agent. The command is

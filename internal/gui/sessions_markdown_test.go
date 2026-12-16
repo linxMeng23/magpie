@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -47,15 +48,23 @@ func TestSessionExportMarkdown(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"magpie-session-claude-0a1b2c3d-111.md", "magpie-session-claude-0a1b2c3d-111-2.md"} {
+	for i, want := range []string{"magpie-session-claude-0a1b2c3d-111.md", "magpie-session-claude-0a1b2c3d-111-2.md"} {
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/sessions/export"+q, strings.NewReader("{}")))
+		r := httptest.NewRequest("POST", "/api/sessions/export"+q, strings.NewReader("{}"))
+		saved := filepath.Join(h, "Downloads", want)
+		shown := filepath.Join("~", "Downloads", want)
+		if i == 1 {
+			// ownWindow marks native Windows requests with its transport scheme.
+			r = r.WithContext(context.WithValue(r.Context(), windowSchemeKey{}, "http"))
+			shown = saved
+		}
+		mux.ServeHTTP(w, r)
 		var out struct{ Path string }
 		json.Unmarshal(w.Body.Bytes(), &out)
-		if w.Code != 200 || filepath.Base(out.Path) != want {
-			t.Fatalf("export: %d %s, want %s", w.Code, w.Body, want)
+		if w.Code != 200 || out.Path != shown {
+			t.Fatalf("export: %d %s, want %s", w.Code, w.Body, shown)
 		}
-		b, err := os.ReadFile(filepath.Join(h, "Downloads", want))
+		b, err := os.ReadFile(saved)
 		if err != nil {
 			t.Fatal(err)
 		}

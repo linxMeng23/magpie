@@ -1275,6 +1275,10 @@ Markdown menu, "Messages only"; usrname1833 on Discord): `sessions.KeepSaid`
 keeps the user's and the agent's text and images, leaves out thinking, tool
 calls and results and context, says so under the heading, and names the file
 `…-messages.md`. Any other `only` exports the whole conversation.
+The native Windows app's save notice names the actual absolute Downloads
+path for session Markdown and request archives (#6809), so it can be pasted
+into Explorer. The browser's download and other platforms' short paths are
+unchanged.
 Verification: `TestGatewaySessionExportsMarkdown`, `TestSessionExportOnlySaid`,
 `TestMarkdownKeepSaid`, `TestGatewayMarkdownKeepSaid`; browser
 `sessions-export.test.cjs`.
