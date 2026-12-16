@@ -389,7 +389,7 @@ body.panel .seg { display: none; }
 }
 .page-busy[hidden] { display: none; }
 .page-busy.in { opacity: 1; transition-duration: .2s, .15s, .15s, .12s; }
-.page-busy span { overflow: hidden; text-overflow: ellipsis; }
+.page-busy span { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; }
 .page-busy-spin { width: 9px; height: 9px; flex: none; border-radius: 50%; border: 1.5px solid var(--line); border-top-color: currentColor; animation: spin .8s linear infinite; }
 @media (hover: hover) and (pointer: fine) { .page-busy:hover { background: var(--pill-hover); color: var(--fg); } }
 .page-busy:active { transform: scale(.97); }
@@ -2873,7 +2873,7 @@ body.panel .foot { min-height: 0; padding: 5px 8px 7px 14px; border-top: 1px sol
 .remote-agents > .row-head { padding: 0 2px; }
 .ra-device { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .ra-device + .ra-device { margin-top: 6px; }
-.ra-device-name { padding: 0 2px; font-size: 12px; color: var(--fg-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ra-device-name { padding: 0 2px; font-size: 12px; color: var(--fg-2); white-space: nowrap; overflow: var(--line-clip, hidden); text-overflow: ellipsis; }
 .ra-row .ra-seen { flex: none; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .ra-row[data-readonly] .name { color: var(--fg-2); }
 .row-head { display: flex; align-items: center; height: 26px; }
@@ -4419,7 +4419,7 @@ body:not(.side-nav) #view-providers:not(.pv-picking):not(.pv-adding) .pv-head.st
 #gwModels[hidden] + #gwMedia > .gw-kind:first-child { margin-top: 2px; }
 #view-gateway .gw-kind .fold { flex: none; }
 #view-gateway .gw-kind .fold:disabled { cursor: default; background: none; }
-#view-gateway .gw-kind .gw-route { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 11px var(--code); color: var(--muted); user-select: text; -webkit-user-select: text; }
+#view-gateway .gw-kind .gw-route { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; font: 11px var(--code); color: var(--muted); user-select: text; -webkit-user-select: text; }
 #view-gateway .gw-kind .copy { flex: none; opacity: 0; }
 #view-gateway .gw-kind:hover .copy, #view-gateway .gw-kind .copy:focus-visible, #view-gateway .gw-kind .copy.done { opacity: 1; }
 @media (hover: none) { #view-gateway .gw-kind .copy { opacity: 1; } }
