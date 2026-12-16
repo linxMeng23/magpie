@@ -299,6 +299,44 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.locator("#sessModels .sess-bar.on").click();
       });
 
+      await t.test("the daily bars can switch to a line with the same scope", async () => {
+        await page.locator("#sessRange .opt").nth(1).click();
+        await page.waitForFunction(() => document.querySelectorAll("#sessChart .bars .bar").length === 7);
+        assert.equal(await page.locator("#sessChart .sess-cal").count(), 0);
+        const fit = page.locator("#sessChart");
+        const styles = fit.locator(".sess-style");
+        const line = fit.locator(".sess-trend-line path");
+        const metric = fit.locator(".segs:not(.sess-style) .opt");
+        const seenBefore = seen.length, scope = seen.at(-1);
+        assert.equal(await styles.getAttribute("aria-label", { timeout: 1500 }), lang === "en" ? "Chart style" : "图表样式");
+        assert.deepEqual(await styles.locator(".opt").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-pressed"))), ["true", "false"]);
+        const title = await fit.locator(".bars .bar").first().getAttribute("title");
+        await styles.locator('[data-style="line"]').click();
+        await line.waitFor();
+        assert.equal(await page.evaluate(() => localStorage.getItem("magpie.sessChart")), "line");
+        assert.equal(await styles.locator('[data-style="line"]').evaluate((b) => document.activeElement === b), true);
+        assert.equal(await fit.locator(".bars .bar").count(), 7, "keep weekly selection as seven daily slots");
+        assert.equal(await fit.locator(".bars .bar").first().getAttribute("title"), title);
+        const tokensPath = await line.getAttribute("d");
+        assert.equal(tokensPath.split("C").length - 1, 6);
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        const animated = await metric.nth(2).evaluate((b) => {
+          b.click();
+          return document.querySelector("#sessChart .bars").getAnimations().length;
+        });
+        assert.equal(animated, 1, "changing metric animates the new chart");
+        assert.notEqual(await line.getAttribute("d"), tokensPath, "the line follows the selected metric");
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        const reduced = await metric.nth(0).evaluate((b) => {
+          b.click();
+          return document.querySelector("#sessChart .bars").getAnimations().length;
+        });
+        assert.equal(reduced, 0, "respect reduced motion");
+        assert(seen.slice(seenBefore).every((q) => q === scope), "presentation preserves the current Sessions scope");
+        await styles.locator('[data-style="bars"]').click();
+        assert.equal(await line.count(), 0);
+      });
+
       await t.test("a week and 90 days as bars", async () => {
         await page.locator("#sessRange .opt").nth(1).click();
         await page.waitForFunction(() => document.querySelectorAll("#sessChart .bars .bar").length === 7);
