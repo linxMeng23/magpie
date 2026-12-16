@@ -294,3 +294,74 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     });
   }
 }
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: Discover search preselects only an exact skill name in a repository`, async (t) => {
+    const [probeGate, letProbe] = gate();
+    const st = { about: [], probed: [], installs: [], probeGate };
+    const { page, errors } = await open(engine, "en", t, st);
+    const box = page.locator('#view-library .mk[data-market="skills"]');
+    const search = box.locator('input[type="search"]');
+    const searchRepo = async (query) => {
+      await search.fill(query);
+      const queried = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/library/market/skills" && new URL(r.url()).searchParams.get("q") === query);
+      await search.press("Enter");
+      await queried;
+      await box.locator('.mk-card[data-id="repo:mattpocock/skills"] .mk-add').click();
+    };
+    await searchRepo("TDD");
+
+    const sheet = page.locator("#modal .mk-reposheet");
+    const go = sheet.locator(".bar .primary");
+    const checked = () => sheet.locator(".lib-pick:has(input:checked) .name").allTextContents();
+    await sheet.locator(".mk-repowait").waitFor();
+    assert.deepEqual(await checked(), ["tdd"], "a description match is not consent to install");
+    assert.equal(await sheet.locator(".lib-probehead .note").textContent(), "3 results");
+    assert.equal(await go.textContent(), "Install 1 skill");
+
+    letProbe();
+    await sheet.locator(".mk-repowait").waitFor({ state: "detached" });
+    assert.deepEqual(await checked(), ["tdd"], "a repository read preserves the selected row only");
+    assert.equal(await sheet.locator(".lib-probehead .note").textContent(), "5 skills in mattpocock/skills");
+    assert.deepEqual(await sheet.locator(".lib-pick .lib-repopath").allTextContents(), candidates.map((c) => c.path));
+    await go.click();
+    await sheet.waitFor({ state: "detached" });
+    assert.deepEqual(st.installs, [["skills/install", { source: "mattpocock/skills", paths: ["skills/tdd"], agents: ["claude"] }]]);
+
+    await searchRepo("testing workflows");
+    await sheet.waitFor();
+    assert.deepEqual(await checked(), [], "a search with no exact name starts with no selections");
+    assert.equal(await go.isDisabled(), true);
+    assert.deepEqual(errors, []);
+  });
+
+  test(`${engine}: Discover search leaves duplicate repository skill paths unchecked`, async (t) => {
+    const [probeGate, letProbe] = gate();
+    const st = { about: [], probed: [], installs: [], probeGate, candidates: [
+      { name: "tdd", path: "first/skills/tdd", description: "First copy" },
+      { name: "tdd", path: "second/skills/tdd", description: "Second copy" },
+      ...candidates.slice(1),
+    ] };
+    const { page, errors } = await open(engine, "en", t, st);
+    const box = page.locator('#view-library .mk[data-market="skills"]');
+    const search = box.locator('input[type="search"]');
+    await search.fill("tdd");
+    const queried = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/library/market/skills" && new URL(r.url()).searchParams.get("q") === "tdd");
+    await search.press("Enter");
+    await queried;
+    await box.locator('.mk-card[data-id="repo:mattpocock/skills"] .mk-add').click();
+    const sheet = page.locator("#modal .mk-reposheet");
+    const go = sheet.locator(".bar .primary");
+    await sheet.locator(".mk-repowait").waitFor();
+    assert.equal(await sheet.locator(".lib-pick input:checked").count(), 1);
+    letProbe();
+    await sheet.locator(".mk-repowait").waitFor({ state: "detached" });
+    assert.equal(await sheet.locator(".lib-pick input:checked").count(), 0);
+    assert.equal(await go.isDisabled(), true);
+    await sheet.locator(".lib-pick", { hasText: "second/skills/tdd" }).locator("input").check();
+    await go.click();
+    await sheet.waitFor({ state: "detached" });
+    assert.deepEqual(st.installs, [["skills/install", { source: "mattpocock/skills", paths: ["second/skills/tdd"], agents: ["claude"] }]]);
+    assert.deepEqual(errors, []);
+  });
+}

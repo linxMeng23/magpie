@@ -13290,16 +13290,18 @@ magpie.plugin("library", (ctx) => {
   async function fetchMarket(kind) {
     const m = market[kind];
     const seq = ++m.seq;
+    const q = m.q.trim();
     m.loading = true;
     drawMarket(kind);
     // the counts are asked beside the list, and waited for only briefly:
     // a list already drawn is never reordered under the reader
     const users = kind === "mcp" ? askServerUsers() : null;
     try {
-      const r = await api("library/market/" + ({ mcp: "servers", skills: "skills", pi: "pi", claude: "claude" })[kind] + "?q=" + encodeURIComponent(m.q.trim()));
+      const r = await api("library/market/" + ({ mcp: "servers", skills: "skills", pi: "pi", claude: "claude" })[kind] + "?q=" + encodeURIComponent(q));
       if (users) await Promise.race([users, new Promise((ok) => setTimeout(ok, 1000))]);
       if (seq !== m.seq) return;
       m.items = r.items || [];
+      m.resultQuery = q;
       // a search keeps the registry's ranking
       m.byUse = kind === "mcp" && !m.q.trim() && m.items.some((x) => usersOf(x) >= USED);
       if (m.byUse) m.items = byUse(m.items);
@@ -14035,12 +14037,18 @@ magpie.plugin("library", (ctx) => {
   }
 
   // A repository up close: the skills the list has from it at once, then
-  // every one it holds, as Find skills finds them; the list's are ticked.
+  // every one it holds, as Find skills finds them. Popular lists start
+  // with the listed skills; search lists start with exact names only.
   // A repository too big to fetch whole keeps the list's, each installed
   // by itself as its card's Add does (#2794).
   function repoSheet(g) {
     const all = skillAgents();
-    const r = { agents: chosenOf(all).map((a) => a.id), found: null, error: "", filter: "", pick: new Set(g.skills.filter((x) => !x.have).map((x) => "m:" + x.skillId)) };
+    // Use the query that actually supplied the cards, not text currently
+    // being edited while a replacement results list is still loading.
+    const q = (market.skills.resultQuery || "").toLowerCase();
+    const matches = g.skills.filter((x) => !x.have && (!q || x.name.toLowerCase() === q || x.skillId.toLowerCase() === q));
+    const picks = q && matches.length !== 1 ? [] : matches;
+    const r = { agents: chosenOf(all).map((a) => a.id), found: null, error: "", filter: "", pick: new Set(picks.map((x) => "m:" + x.skillId)) };
     const ed = el("div", "editor lib-editor mk-sheet mk-reposheet");
     const head = el("div", "mk-sheethead");
     const who = el("div", "mk-who");
@@ -14070,7 +14078,7 @@ magpie.plugin("library", (ctx) => {
     // the rows: the repository's skills once fetched, else the list's
     const rows = () => r.found
       ? r.found.candidates.map((c) => ({ key: c.path, path: c.path, name: c.name, displayName: c.displayName || c.name, description: c.description,
-        frontmatterError: c.frontmatterError, sub: c.description || c.path || "", have: c.have, as: c.as, scan: c.scan }))
+        frontmatterError: c.frontmatterError, sub: c.description || "", have: c.have, as: c.as, scan: c.scan }))
       : g.skills.map((x) => ({ key: "m:" + x.skillId, name: x.name, description: x.description, sub: x.description || "", have: !!x.have, as: x.have && x.have !== x.name ? x.have : "" }));
     const syncGo = () => { const n = r.pick.size; go.textContent = n === 1 ? t("Install 1 skill") : t("Install {n} skills", { n }); go.disabled = !n; };
     const list = el("div", "lib-picks");
@@ -14087,7 +14095,13 @@ magpie.plugin("library", (ctx) => {
         const sub = el("span", "sub", x.sub);
         // the market's own words only: a repository's found SKILL.md may be the user's
         if (x.key.startsWith("m:") && x.sub) aboutIn(sub, x.name, x.sub);
-        w.append(name, sub);
+        w.append(name);
+        if (x.sub) w.append(sub);
+        if (x.path) {
+          const where = el("span", "lib-repopath", x.path);
+          where.title = x.path;
+          w.append(where);
+        }
         row.append(cb, w);
         if (x.have && x.as) row.append(tag(t("In the library as {name}", { name: x.as }), "lib-as", t("In the library as {name}", { name: x.as })));
         else if (x.have) row.append(tag(t("in the library"), ""));
@@ -14122,7 +14136,8 @@ magpie.plugin("library", (ctx) => {
     box.append(hd, scanHint, filter, list);
     function draw() {
       const rs = rows(), fresh = rs.filter((x) => !x.have);
-      note.textContent = rs.length === 1 ? t("1 skill in {src}", { src: g.repo }) : t("{n} skills in {src}", { n: rs.length, src: g.repo });
+      note.textContent = q && !r.found ? (rs.length === 1 ? t("1 result") : t("{n} results", { n: rs.length }))
+        : rs.length === 1 ? t("1 skill in {src}", { src: g.repo }) : t("{n} skills in {src}", { n: rs.length, src: g.repo });
       every.hidden = fresh.length < 2;
       every.textContent = fresh.every((x) => r.pick.has(x.key)) ? t("Select none") : t("Select all");
       filter.hidden = rs.length <= 8;
@@ -14166,12 +14181,14 @@ magpie.plugin("library", (ctx) => {
     // X, the provider editor's late fields)
     const settled = (f) => { const clean = !modalFormDirty(); f(); if (clean && ed.isConnected) markModalSaved(); };
     const adopt = (p) => settled(() => {
-      const byId = (id) => p.candidates.find((c) => c.name === id) || p.candidates.find((c) => c.path.split("/").pop() === id);
+      // The market gives a skill id, not its full path. Two copies of
+      // one name in different subfolders need an explicit choice.
+      const matching = (id) => p.candidates.filter((c) => c.name === id || c.path.split("/").pop() === id);
       const pick = new Set();
       for (const k of r.pick) {
         if (!k.startsWith("m:")) { if (p.candidates.some((c) => c.path === k && !c.have)) pick.add(k); continue; }
-        const c = byId(k.slice(2));
-        if (c && !c.have) pick.add(c.path);
+        const [c, other] = matching(k.slice(2));
+        if (c && !c.have && !other) pick.add(c.path);
       }
       Object.assign(r, { found: p, pick });
       drawList();
