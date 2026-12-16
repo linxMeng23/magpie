@@ -55,14 +55,14 @@ let checks = 0;
 const FAST = { id: "glm-fast", calls: 28, input: 1, output: 3780, cache_read: 0, cache_write: 0, cost: 0.3, timed: 27, ttft_ms: 27 * 600, decode_ms: 27 * 1800, decode_out: 27 * 135 };
 
 let speeds = SPEEDS;
-function ledger(period) {
+function ledger(period, ranks = speeds) {
   return {
     period, rows: ROWS, offset: 0, total: ROWS.length, calls: ROWS.length, errors: 0,
     input: 1, output: 3780, cache_read: 0, cache_write: 0, cost: 0.3, unpriced: 0,
     timed: 27, ttft_ms: 27 * 600, decode_ms: 27 * 1800, decode_out: 27 * 135,
     by: { model: [FAST] }, bucket: "hour", series: [],
     agents: [{ id: "claude", name: "Claude Code", icon: "claudecode-color" }],
-    speeds, provider_speeds: speeds.length ? PROV : [], speed_min: 100,
+    speeds: ranks, provider_speeds: ranks.length ? PROV : [], speed_min: 100,
   };
 }
 
@@ -74,14 +74,14 @@ const STATE = (lang) => ({
   profiles: [], settings: { lang, theme: "light" }, fx: { rate: 7.2, at: new Date().toISOString() },
 });
 
-function server(lang) {
+function server(lang, ranks) {
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
     if (url.pathname === "/boot.js") return route.fulfill({ contentType: "text/javascript", body: `window.bootPrefs = {lang:"${lang}",theme:"light",web:false};` });
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json(STATE(lang));
-    if (url.pathname === "/api/usage/requests") return json(ledger(url.searchParams.get("period")));
+    if (url.pathname === "/api/usage/requests") return json(ledger(url.searchParams.get("period"), ranks));
     if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/relay-check") {
       checks++;
@@ -289,5 +289,39 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await ctx.close();
       });
     }
+  });
+}
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: the model speed table distinguishes models with the same name`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const ctx = await browser.newContext({ viewport: { width: 1024, height: 850 }, reducedMotion: "reduce" });
+    const p = await ctx.newPage();
+    p.setDefaultTimeout(5000);
+    const rows = [
+      { model: "deepseek-v4.1-flash-1214", name: "DeepSeek V4.1 Flash", requests: 6, tps: 73, ttft_ms: 600, ms: 2800 },
+      { model: "deepseek-v4.1-flash-1017", name: "DeepSeek V4.1 Flash", requests: 11, tps: 42, ttft_ms: 900, ms: 3300 },
+      { model: "glm-fast", name: "GLM Fast", requests: 5, tps: 31, ttft_ms: 800, ms: 3100 },
+    ];
+    await p.route("**/*", server("zh", rows));
+    await p.goto("http://magpie.test/?view=usage&tab=requests");
+    const card = p.locator("#ledSpeed");
+    await card.locator("tbody tr").nth(2).waitFor();
+    const ids = card.locator("tbody .led-spd-model-id");
+    assert.deepEqual(await ids.allTextContents(), rows.slice(0, 2).map((r) => r.model));
+    assert.equal(await card.locator("tbody td.nm").first().getAttribute("title"), rows[0].name + " · " + rows[0].model);
+    assert.equal(await card.locator("tbody td.nm").nth(2).textContent(), "GLM Fast");
+    const requests = () => card.locator("tbody tr td:last-child").allTextContents();
+    assert.deepEqual(await requests(), ["6", "11", "5"], "ranking uses the existing speed and request counts");
+    await card.locator("thead th").nth(1).locator("button").click();
+    assert.deepEqual(await ids.allTextContents(), [rows[1].model, rows[0].model], "identifiers follow the sorted rows");
+    assert.deepEqual(await requests(), ["5", "11", "6"]);
+    await p.setViewportSize({ width: 400, height: 800 });
+    assert(await ids.first().isVisible() && await ids.last().isVisible(), "recorded IDs are visible, not hover-only");
+    assert.equal(await ids.first().evaluate((e) => getComputedStyle(e).overflowWrap), "anywhere");
+    assert.equal(await card.evaluate((e) => e.querySelector(".led-spd-scroll").scrollWidth <= e.clientWidth + 1), true);
+    await card.locator(".led-spd-by .opt").nth(1).click();
+    assert.equal(await ids.count(), 0, "By provider keeps its provider labels without extra model IDs");
   });
 }

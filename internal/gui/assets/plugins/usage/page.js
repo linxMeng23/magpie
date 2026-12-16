@@ -3454,6 +3454,14 @@ function drawLedSpeed(l) {
   // a row of a model a router picked is checked as the router: the model
   // the check can ask for, as the Models list's actions act on it
   const list = ((byProv ? l.provider_speeds : l.speeds) || []).map((x) => byProv ? { ...x, check: checks[x.provider + "\u0000" + (x.asked || x.model)] } : x);
+  // The catalog can give different ranked model IDs the same name.
+  // Remember collisions only on the Models tab, without changing ranking.
+  const idsByName = new Map();
+  if (!byProv) for (const x of list) {
+    if (!x.model) continue;
+    const name = x.name || x.model, id = idsByName.get(name);
+    idsByName.set(name, id === undefined || id === x.model ? x.model : null);
+  }
   box.hidden = !(l.speeds?.length || l.provider_speeds?.length);
   box.replaceChildren();
   if (box.hidden) return;
@@ -3507,6 +3515,9 @@ function drawLedSpeed(l) {
       const sub = el("div", "led-spd-prov", x.provider_name || x.provider);
       name.title += " · " + sub.textContent;
       name.append(sub);
+    } else if (x.model && x.model !== x.name && idsByName.get(x.name) === null) {
+      name.title += " · " + x.model;
+      name.append(el("div", "led-spd-prov led-spd-model-id", x.model));
     }
     tr.append(name,
       el("td", "n" + (x.tps ? "" : " faint"), x.tps ? t("{n} tok/s", { n: ledNum(Math.round(x.tps)) }) : "—"),
