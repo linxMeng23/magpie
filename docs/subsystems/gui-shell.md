@@ -82,6 +82,12 @@ versions its stylesheet reads. Only the latest call may replace `lookCSS`,
 update the app's marks or tint the panel; an older response arriving later
 is discarded (#8673, `appearance-look.test.cjs`).
 
+On Linux, `watchTrayScheme` in [the tray host](../../internal/gui/traytip_linux.go)
+reads the desktop portal after subscribing and when it gains a name owner.
+The tray then takes the portal's initial scheme even when no
+`SettingChanged` arrives after login (#7655). A failed watcher's read
+does not change the last glyph.
+
 ### Download source field keeps its row in place
 
 `renderUpdateMirror` in [`updatesource.js`](../../internal/gui/assets/updatesource.js)
