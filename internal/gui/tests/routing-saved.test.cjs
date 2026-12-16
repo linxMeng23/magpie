@@ -330,3 +330,26 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     assert.deepEqual(errors, []);
   });
 }
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const [lang, width, web] of [["zh", 900, false], ["de", 420, true]]) {
+    test(`${engine} ${lang}: Routing's main action opens group management in top navigation`, async (t) => {
+      const { page, errors } = await open(t, engine, { lang, width, web, at: "/?view=routing" });
+      const group = page.locator("#rtToGroups");
+      await group.waitFor();
+      assert.equal(await page.locator('#nav button[data-view="groups"]').isVisible(), false);
+      const placement = await group.evaluate((button) => {
+        const r = button.getBoundingClientRect();
+        return {
+          hasSpace: r.left >= 0 && r.right <= document.documentElement.clientWidth,
+          primary: getComputedStyle(button).backgroundColor !== getComputedStyle(document.querySelector("#rtToSet")).backgroundColor
+        };
+      });
+      assert.ok(placement.hasSpace, "the whole Routing groups action is visible");
+      assert.ok(placement.primary, "group management stands out from Settings without hover");
+      await group.click();
+      await page.locator("#view-groups:not([hidden])").waitFor();
+      assert.deepEqual(errors, []);
+    });
+  }
+}
