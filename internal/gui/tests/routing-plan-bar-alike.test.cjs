@@ -88,12 +88,9 @@ function serve(lang, quotaLeft, ocCard) {
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/gateway/trace") {
       if (url.searchParams.get("wait")) return new Promise(() => {}); // nothing more comes
-      return json({ mine: true, now: new Date().toISOString(), seq: 7, totals: { requests: 1, rerouted: 0, errors: 0 }, routes: [route] });
+      return json({ mine: true, now: iso(now), seq: 7, totals: { requests: 1, rerouted: 0, errors: 0 }, routes: [route] });
     }
-    // the 5 hours' reset made when it is read, 3 h 30 min and 20 s off,
-    // so the page says "3 h 30 min" for its first 50 s however late in a
-    // loaded run it opens (the trace's now is the real clock too)
-    if (url.pathname === "/api/usage/quotas") return json(JSON.parse(JSON.stringify(cards).replaceAll(five, iso(Date.now() + (3 * 60 + 30) * 60e3 + 20e3))));
+    if (url.pathname === "/api/usage/quotas") return json(cards);
     if (url.pathname === "/api/usage/quotas/history") return json([]);
     if (url.pathname === "/api/gateway/history") return json({ cut: false, days: [], routes: [] });
     if (url.pathname === "/api/groups") return json({ models, pools: [], deciders: [], found: true, groups, templates: [] });
@@ -139,6 +136,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           page.setDefaultNavigationTimeout(60000);
           const errors = [];
           page.on("pageerror", (e) => errors.push(e.message));
+          // The trace and quotas use the same clock, even in late cases.
+          await page.clock.setFixedTime(new Date(now));
           await page.addInitScript(() => localStorage.setItem("magpie.routingDepth", "models"));
           await page.route("**/*", serve(lang, quotaLeft, ocCard));
           await page.goto("http://magpie.test/?view=routing");
@@ -168,13 +167,19 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           // Command Code's fold: its credits, 20.7%, and its other windows in a short run
           const fold = page.locator(".rt-accts > li.rt-fold", { has: page.locator(".who", { hasText: new RegExp(`^${names[CC]}$`) }) });
           await fold.waitFor();
-          const [ftext, fwins] = await fold.evaluate((e) => [e.querySelector(":scope > em").textContent, e.querySelector(":scope > .wins").textContent]);
+          const ftext = await fold.locator(":scope > em").textContent();
+          // A quota bar sits between the window name and figure. Read both
+          // from the same row rather than matching spacing in textContent.
+          const fwins = await fold.locator(":scope > .wins > span").evaluateAll((rows) => rows.flatMap((row) => {
+            const key = row.querySelector(":scope > .k"), figure = row.querySelector(":scope > b");
+            return key && figure ? [[key.textContent, figure.textContent]] : [];
+          }));
           const share = (100 * 6.2) / 30;
           assert.ok(Math.abs((await filled(fold)) - (quotaLeft ? share : 100 - share)) <= 1.5, `${lang}: Command Code's bar is its credits`);
           // beside its name its credits, its other windows on the line under its bar
           for (const [k, n] of [[w.k5, quotaLeft ? "73.3" : "26.7"], [w.wk, quotaLeft ? "9.1" : "90.9"]]) {
-            const said = k + " " + fillIn(quotaLeft ? w.leftOf : w.usedOf, n + "%");
-            assert.ok(fwins.includes(said), `${lang}: Command Code's fold's windows "${fwins}" list ${said}`);
+            const figure = fillIn(quotaLeft ? w.leftOf : w.usedOf, n + "%");
+            assert.deepEqual(fwins.filter(([name]) => name === k), [[k, figure]], `${lang}: Command Code's fold lists ${k} once with ${figure}`);
             assert.ok(!ftext.includes(k + " "), `${lang}: Command Code's fold "${ftext}" says ${k} again`);
           }
           const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
