@@ -239,6 +239,10 @@ Each result says whether the key was refused that model (`refused`, `keyLacksMod
 
 A provider being added is tested before its Save (star_flow_ai on X: a model could be tested only once the provider was saved and its form opened again). The custom provider's Add form has Test models beside Fetch models, for the models typed or picked, and a fetched chip's right-click tests that model alone; a preset's Add form has Test under Endpoints. They post `POST /api/provider/test` with `new`, no id, and the form as it stands (`asTyped`, with `preset`, `name` and `copyOf`), from [`formtests.js`](../../internal/gui/assets/formtests.js). The handler makes the provider the Save would (`unsavedProvider` in [`providers.go`](../../internal/gui/providers.go)): the copied provider with its key when `copyOf` is set, else the preset's, else none, then the typed fields. Its id is empty, so a result that writes back by id, such as a base URL answered only under `/v1` (`setV1`), never reaches a saved provider. The custom form takes that `/v1` into its URL itself (`onV1`), and nothing is saved until Save. `TestUnsavedProviderIsTested` and `provider-add-test.test.cjs` cover it.
 
+The Providers editor explains beside its mode choices that clearing the
+search before Select all picks every compatible model, and that a partial
+pick may leave later models out (#9926). The selection rules are unchanged.
+
 ## Remote magpie
 
 The `remote-magpie` preset is of its own kind, `KindRemote` (`remote`), not

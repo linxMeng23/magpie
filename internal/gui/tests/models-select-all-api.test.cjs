@@ -60,6 +60,8 @@ function serve(lang, posts) {
 
 const LANGS = ["en", "zh", "zh-TW", "ja", "de"];
 const TIP = "{p} has no URL for the API its list serves it on ({apis}), so agents aren't offered it. Add that URL, or set the API it is asked on in Model settings.";
+const VENDOR_NOTE = "Vendor's list: up to {n} models (dashed). Clear search and use Select all to pick every compatible model.";
+const PICKED_NOTE = "Agents see the models picked. New models may stay out after partial picks.";
 const ALL_TIP = "Pick every model listed that this provider can serve (those the filter shows)";
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
@@ -156,5 +158,44 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(errors, []);
       });
     }
+  }
+}
+
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  for (const [lang, width] of [["en", 1100], ["zh", 420]]) {
+    test(`${engine} ${lang} ${width}: the provider explains the default and how to pick the full compatible list`, async (t) => {
+      const tr = (k) => lang === "en" ? k : I18N[lang][k];
+      const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+      t.after(() => browser.close());
+      const page = await browser.newPage({ viewport: { width, height: 760 }, reducedMotion: "reduce", locale: lang === "en" ? "en-US" : "zh-CN" });
+      page.setDefaultTimeout(8000);
+      page.setDefaultNavigationTimeout(60000);
+      const posts = [];
+      await page.route("**/*", serve(lang, posts));
+      await page.goto("http://magpie.test/?view=providers");
+      await page.locator(".row.provider", { hasText: "Command Code chat" }).click();
+      const editor = page.locator("#modal:not([hidden]) .editor");
+      const list = editor.locator('[data-serves="list"]');
+      const note = editor.locator(".mserves + .hint");
+      await list.waitFor();
+      assert.equal(await note.count(), 1, "guidance is next to the mode choices");
+      assert.equal(await note.textContent(), tr(VENDOR_NOTE).replace("{n}", "24"));
+      assert.equal(await list.getAttribute("aria-pressed"), "true");
+      assert.equal(await editor.locator(".mchip.auto").count(), 24);
+      assert.equal(posts.some((p) => p.path === "/api/provider/save"), false, "guidance doesn't save anything");
+
+      const search = editor.locator(".mbulk input");
+      const all = editor.locator(".mbulk").getByRole("button", { name: tr("Select all"), exact: true });
+      await search.fill("deepseek-v4.25");
+      await all.press("Enter");
+      assert.equal(await editor.locator(".mchip.on").count(), 1, "the filter limits Select all");
+      assert.equal(await note.textContent(), tr(PICKED_NOTE));
+      assert.equal(await editor.locator('[data-serves="picked"]').getAttribute("aria-pressed"), "true");
+      await search.fill("");
+      await all.press("Enter");
+      assert.equal(await editor.locator(".mchip.on").count(), 28, "clearing the filter picks every compatible model");
+      assert.equal(await editor.locator(".mchip.noapi.on").count(), 0);
+    });
   }
 }
