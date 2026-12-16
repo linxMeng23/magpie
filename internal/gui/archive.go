@@ -182,8 +182,18 @@ func archiveRoutes(mux *http.ServeMux) {
 			fail(rw, err)
 			return
 		}
-		writeJSON(rw, map[string]any{"path": tilde(path)})
+		writeJSON(rw, map[string]any{"path": downloadStatusPath(r, path)})
 	})
+}
+
+// Only ownWindow sets this context value to "http", for the Windows WebView.
+// Explorer doesn't understand "~"; give that window the path saveDownload
+// actually used. Web requests and other desktop windows keep the short path.
+func downloadStatusPath(r *http.Request, path string) string {
+	if r.Context().Value(windowSchemeKey{}) == "http" {
+		return path
+	}
+	return tilde(path)
 }
 
 // saveDownload writes what r reads to dir/<stem><ext>, or <stem>-2<ext>…
