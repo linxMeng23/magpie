@@ -26,7 +26,7 @@ const DIR = `${HOME}/Magpie Browser Extension`;
 const ABOUT = "Use your own browser: your tabs, signed in to the sites you use. Open pages, click, type, upload, read and take screenshots, through the Magpie Browser extension.";
 
 function fixture(lang, drag) {
-  const st = { written: false, connected: false, setups: 0, drags: 0, ext: "0.1.0" };
+  const st = { copied: [], written: false, connected: false, setups: 0, drags: 0, ext: "0.1.0" };
   let onDrag;
   const dragged = new Promise((ok) => { onDrag = ok; });
   const browser = () => ({ dir: DIR, written: st.written, version: "0.1.0", connected: st.connected, ...(drag ? { drag: true } : {}), ...(st.connected ? { extension: st.ext, browser: "Chrome/141", ...(st.ext !== "0.1.0" ? { outdated: true } : {}) } : {}) });
@@ -61,6 +61,10 @@ function fixture(lang, drag) {
       st.drags++;
       onDrag();
       return json({ dragging: true });
+    }
+    if (url.pathname === "/api/copy" && req.method() === "POST") {
+      st.copied.push(JSON.parse(req.postData()).text);
+      return json({});
     }
     if (url.pathname === "/api/groups") return json({ groups: [] });
     if (url.pathname === "/api/providers") return json({ providers: [], gateway: { running: true } });
@@ -113,7 +117,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
           const box = sheet.locator(".mk-browser");
           const state = box.locator(".mk-browser-state");
-          const go = box.locator("button");
+          const go = box.locator(":scope > button");
           await page.waitForFunction((s) => document.querySelector("#modal .mk-browser-state")?.textContent === s,
             w("Not set up: set up the extension in Chrome, Edge, Arc, Brave or another Chromium browser"));
           assert.equal((await go.textContent()).trim(), w("Set up the extension…"));
@@ -134,6 +138,17 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
             drag ? w("Drag the folder below onto that page.")
               : w("Drag the folder from the window that opened onto that page, or click Load unpacked and choose {dir}.", { dir: "~/Magpie Browser Extension" }),
           ]);
+          const urls = box.locator(".mk-browser-steps .mk-browser-address");
+          assert.deepEqual(await urls.locator("code").allTextContents(), ["chrome://extensions", "edge://extensions"]);
+          for (let i = 0; i < 2; i++) {
+            const place = urls.nth(i);
+            assert.equal(await place.locator("code").evaluate((el) => getComputedStyle(el).getPropertyValue("user-select") || getComputedStyle(el).getPropertyValue("-webkit-user-select")), "text");
+            const wrote = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/copy" && r.request().method() === "POST");
+            await place.getByRole("button").press("Enter");
+            await wrote;
+          }
+          assert.deepEqual(f.st.copied, ["chrome://extensions", "edge://extensions"]);
+
           assert.equal(await box.locator(".mk-browser-steps").isVisible(), true);
           const folder = box.locator(".mk-browser-folder");
           assert.equal(await folder.isVisible(), drag);
