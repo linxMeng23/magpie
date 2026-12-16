@@ -900,6 +900,7 @@ magpie.plugin("library", (ctx) => {
       else if (x && !x.hidden && me.box.closest(".lib-server.off")) render();
       else if (fresh && !morphChips(me.box, fresh)) me.box.replaceWith(fresh);
       if (list === "skills" && tab === "skills") {
+        if (skillState && drawn?.box.isConnected) drawSkills(drawn.box, skillAgents());
         for (const card of page.querySelectorAll(".lib-project[data-dir]")) {
           const p = lib.projects.find((p) => p.dir === card.dataset.dir);
           if (p) card.replaceWith(projectCard(p, "skills"));
@@ -8977,6 +8978,8 @@ magpie.plugin("library", (ctx) => {
       if (lib.skills.length > 8) rh.append(skillFilter(box, all));
       else skillQuery = "";
       if (all.length > 1) rh.append(skillAgentPick(all));
+      if (all.length) rh.append(skillStatePick());
+      else skillState = "";
       const fresh = lib.skills.filter((s) => s.kind === "github" || s.kind === "git" || s.origin);
       rh.append(el("span", "grow"));
       if (lib.skills.length > 1) rh.append(sortBy("libSkills", SKILL_SORTS(), () => { if (box.isConnected) drawSkills(box, all); }));
@@ -9420,7 +9423,23 @@ magpie.plugin("library", (ctx) => {
   // another's folder, as its chip is lit), and those only in its own
   // folder. The list narrows as the filter's does; nothing is given or
   // taken. Kept while the window is open, as the filter is.
-  let skillAgent = "";
+  let skillAgent = "", skillState = "";
+  const skillFilterActive = () => !!(skillQuery.trim() || skillAgent || skillState);
+  const SKILL_STATES = [["", "All"], ["on", "On"], ["off", "Off"]];
+  function skillStatePick() {
+    const label = t(SKILL_STATES.find(([state]) => state === skillState)[1]);
+    const b = menuButton(label, "lib-skillagent lib-skillstate", () => {
+      if (b.classList.contains("open")) return closeProtoMenu();
+      openProtoMenu(b, SKILL_STATES.map(([v, name]) => ({ v, name })), skillState, (v) => {
+        skillState = v;
+        unfiltered.clear();
+        render();
+      }, "Status");
+    });
+    b.title = t("Status");
+    b.setAttribute("aria-label", t("Status") + ": " + label);
+    return b;
+  }
   const hasSkill = (s, id) => (s.agents || []).includes(id) || !!s.always?.includes(id)
     || (agentOf(id)?.skillsAlso || []).some((o) => (s.agents || []).includes(o));
   const foundHas = (f, id) => f.agents.includes(id) || !!f.copies?.includes(id);
@@ -9458,7 +9477,14 @@ magpie.plugin("library", (ctx) => {
   // picked shows only what it brought
   const skillHits = (g, q) => {
     const b = bundleOnly.skills, a = skillAgent;
-    return q || b || a ? g.skills.filter((s) => (!b || s.bundle === b) && (!a || hasSkill(skillNamed(s.name) || s, a)) && (!q || g.text.get(s).includes(q))) : g.skills;
+    if (!q && !b && !a && !skillState) return g.skills;
+    const readers = skillState ? skillAgents().flatMap((x) => [x.id, ...(x.twins || [])]) : [];
+    return g.skills.filter((s) => {
+      const live = skillNamed(s.name) || s;
+      const on = () => !live.offHere && !live.missing && readers.some((id) => hasSkill(live, id));
+      return (!b || s.bundle === b) && (!a || hasSkill(live, a)) && (!q || g.text.get(s).includes(q))
+        && (!skillState || on() === (skillState === "on"));
+    });
   };
   const groupFolded = (g, q) => (q ? unfiltered.has(g.key) : folds[g.key] ?? lib.skills.length > MANY);
 
@@ -9506,7 +9532,7 @@ magpie.plugin("library", (ctx) => {
   let foldAllBtn = null;
   function foldAllButton(box, all) {
     const b = button("", "lib-updall lib-foldall", () => {
-      const q = skillQuery.trim().toLowerCase(), narrow = !!(q || skillAgent);
+      const q = skillQuery.trim().toLowerCase(), narrow = skillFilterActive();
       const shown = skillGroups().filter((g) => skillHits(g, q).length);
       if (shown.length < 2) return;
       const fold = shown.some((g) => !groupFolded(g, narrow));
@@ -9546,7 +9572,7 @@ magpie.plugin("library", (ctx) => {
     box.style.setProperty("--lib-hand-cols", box._handCols);
     box.classList.toggle("picking", !!picking);
     const groups = skillGroups();
-    const q = skillQuery.trim().toLowerCase(), narrow = !!(q || skillAgent);
+    const q = skillQuery.trim().toLowerCase(), narrow = skillFilterActive();
     if (drawn?.box !== box) drawn = { box, lists: new Map() };
     const hitsOf = (g) => skillHits(g, q);
     const cards = [];
@@ -9573,7 +9599,8 @@ magpie.plugin("library", (ctx) => {
         cards.push(card);
       } else cards.push(groupCard(g, hits, all, folded, narrow, w, redraw));
     }
-    if (!cards.length) cards.push(el("div", "list lib-none", q ? t("No skill matches “{q}”.", { q: skillQuery.trim() }) : t("{agent} has none of the library's skills.", { agent: nameOf(skillAgent) })));
+    if (!cards.length) cards.push(el("div", "list lib-none", q ? t("No skill matches “{q}”.", { q: skillQuery.trim() })
+      : skillAgent && !skillState ? t("{agent} has none of the library's skills.", { agent: nameOf(skillAgent) }) : t("No matches.")));
     box.replaceChildren(...cards);
     paintFoldAll(shown, narrow);
     if (box.isConnected) { syncLists(); if (picking) syncPicks(); } // the bar's All counts what the filter shows
@@ -9932,7 +9959,7 @@ magpie.plugin("library", (ctx) => {
   // the library's skills in the order they are drawn, in the groups and
   // parts open now: the list draws only the rows in sight (windowed)
   function skillOrder() {
-    const groups = skillGroups(), q = skillQuery.trim().toLowerCase(), narrow = !!(q || skillAgent), single = groups.length === 1, out = [];
+    const groups = skillGroups(), q = skillQuery.trim().toLowerCase(), narrow = skillFilterActive(), single = groups.length === 1, out = [];
     for (const g of groups) {
       const hits = skillHits(g, q);
       if (!hits.length || (!single && groupFolded(g, narrow))) continue;
@@ -9989,7 +10016,7 @@ magpie.plugin("library", (ctx) => {
     const bar = el("div", "row lib-row lib-pickbar");
     const servers = picking === "servers", hooks = picking === "hooks", subs = picking === "subagents";
     const own = servers ? lib.servers : hooks ? lib.hooks || [] : subs ? lib.subagents || [] : lib.skills;
-    const shown = servers || hooks || subs ? own : shownSkills(), q = !servers && !hooks && !subs && (skillQuery.trim() || skillAgent || bundleOnly.skills);
+    const shown = servers || hooks || subs ? own : shownSkills(), q = !servers && !hooks && !subs && (skillFilterActive() || bundleOnly.skills);
     const every = el("label", "lib-pickall");
     every.append(pickAll(shown), el("span", "", q ? t("All {n} that match", { n: shown.length }) : t("All {n}", { n: shown.length })));
     every.onclick = (e) => e.stopPropagation();
@@ -11413,6 +11440,7 @@ magpie.plugin("library", (ctx) => {
     return [list];
   }
 
+  let routerDetailsOpen = false;
   function skillRouterPart() {
     const name = lib.skillRouterName || "magpie-skills";
     const list = el("div", "list lib-list lib-hublist lib-skillrouter");
@@ -11433,6 +11461,7 @@ magpie.plugin("library", (ctx) => {
     list.append(row);
     const out = [list];
     if (!lib.skillRouter) return out;
+    const notes = [];
     const names = (why) => skillAgents().filter((a) => !a.gone && a.skillRouter === why).map((a) => a.name).join(", ");
     const why = [
       ["copies", "{agents} gets copies of its skills, so it keeps each skill of its own."],
@@ -11447,7 +11476,7 @@ magpie.plugin("library", (ctx) => {
       if (n) {
         const p = el("p", "lib-aside lib-hub-why", t(text, { agents: n, name }));
         p.dataset.why = k;
-        out.push(p);
+        notes.push(p);
       }
     }
     // skills in an agent's own folder that the library doesn't have are not
@@ -11457,7 +11486,7 @@ magpie.plugin("library", (ctx) => {
     if (mine) {
       const p = el("p", "lib-aside lib-hub-why", t("{agents} has skills of its own that aren't in the library, so the router doesn't list them: bring them in below.", { agents: mine }));
       p.dataset.why = "found";
-      out.push(p);
+      notes.push(p);
     }
     // the router's description, in the agent's prompt, has room for so
     // many names; the rest are only in the list it opens (niuniu_8964 on X)
@@ -11471,7 +11500,14 @@ magpie.plugin("library", (ctx) => {
         ? t("{agents} sees 1 of the router's skills only once it opens the router: its description has no room to name it.", { agents })
         : t("{agents} sees {n} of the router's skills only once it opens the router: its description has no room to name them.", { n, agents }));
       p.dataset.why = "unnamed";
-      out.push(p);
+      notes.push(p);
+    }
+    if (notes.length) {
+      const details = el("details", "lib-router-details");
+      details.open = routerDetailsOpen;
+      details.ontoggle = () => { if (details.isConnected) routerDetailsOpen = details.open; };
+      details.append(el("summary", "", t("Details")), ...notes);
+      out.push(details);
     }
     // what few change, folded under Advanced below the card: the one
     // skill's name. Open while the user gave it one, or keeps it open.
