@@ -4866,8 +4866,16 @@ function renderLedger() {
       who.append(own);
     }
     td(who, "", [r.kind, r.session && t("session {id}", { id: r.session })].filter(Boolean).join(" · "));
-    td(r.req_name || r.req || "—", "model" + (r.req ? "" : " faint"), r.req || (probe ? "" : t("Not kept for requests before this version")));
     const local = r.source === "log";
+    // Devin's local file records the generation model, not a separate
+    // requested model. Show it as recorded, without inferring a provider.
+    const devin = local && r.agent === "devin";
+    const recorded = devin && !r.req && !r.req_name && (r.served || r.model);
+    const requested = r.req_name || r.req || (recorded ? t("Recorded: {model}", { model: recorded }) : "—");
+    const requestedTip = r.req || (probe ? "" : recorded
+      ? t("The session file names this model; the requested model was not recorded separately.")
+      : devin ? t("Not recorded") : t("Not kept for requests before this version"));
+    td(requested, "model" + (r.req ? "" : " faint"), requestedTip);
     // A session file names the provider it was set up to call, which is
     // where a call that went straight to a vendor went: nothing stood
     // between the agent and it. It is the file's own record and not a route
