@@ -261,16 +261,16 @@ function sameWindow(read) {
   return read.map((q) => ({ ...q, windows: q.windows?.map(as), modelsOffWindows: q.modelsOffWindows?.map(as) }));
 }
 // quotaAll: the strip (above)
-function quotaAll(cards, cls = "", max = Infinity) {
-  // an account turned off or paused (off, provider.WithAccountsOff) is
-  // none of what is left: the strip is of the others (蛋仔 on Discord)
-  const subs = cards.filter((q) => !q.off), offs = cards.length - subs.length;
+function quotaAll(cards, cls = "", max = Infinity, keys = false) {
+  // An off account has no allowance to spend. A key's wallet still has
+  // its balance, however; count the key cards (shared wallets folded once).
+  const subs = keys ? cards : cards.filter((q) => !q.off), offs = cards.length - subs.length;
   if (subs.length < 2) return null;
-  const all = mergeQuotas(subs);
-  if (all.accounts < 2 || !all.windows.length) return null;
+  const all = keys ? null : mergeQuotas(subs);
+  if (all && (all.accounts < 2 || !all.windows.length)) return null;
   const box = el("div", "quota-all" + (cls ? " " + cls : ""));
   const lead = el("span", "quota-all-head", t(offs ? "{n} accounts in use" : "All {n} accounts", { n: subs.length }));
-  lead.title = tipLines(t("These accounts' windows together: amounts of one unit are added up; a window said only as a share is the mean of the accounts on one plan, which have the same allowance. Each account is below."),
+  if (!keys) lead.title = tipLines(t("These accounts' windows together: amounts of one unit are added up; a window said only as a share is the mean of the accounts on one plan, which have the same allowance. Each account is below."),
     offs && t("{n} turned off: left out", { n: offs }));
   const p = subs[0].provider, open = !quotaAllFolded(p);
   const fold = el("button", "quota-acct-fold quota-all-fold");
@@ -288,6 +288,17 @@ function quotaAll(cards, cls = "", max = Infinity) {
     if (had) document.querySelector(`.quota-all[data-fold="${CSS.escape(p)}"] .quota-all-fold`)?.focus(NO_SCROLL);
     if (mode !== "panel") backToReader($("#view-usage"));
   };
+  if (keys) {
+    // A total means all wallets, never a sum of the ones that happened
+    // to answer. Cached readings still appear on their own rows.
+    const sum = keysSum(subs, true);
+    if (sum) {
+      const amount = el("span", "quota-sum quota-all-n", t("{sum} in all", { sum }));
+      amount.title = keysSumTip(subs);
+      box.append(amount);
+    }
+    return box;
+  }
   // the balances added up stay when the windows are cut to max (the
   // panel's three: an M Plan's 5 hours, week and credits), and so does
   // each plan's first row, the rest following in order: a plan with

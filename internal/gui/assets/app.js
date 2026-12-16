@@ -16380,14 +16380,8 @@ function renderQuotas(lazy) {
     quotaCardMenus(card, subs); // the card's hide menu (page.js)
     // a provider's keys: past a few, the rest folded behind the foot's
     // button, the sum in its head (361 on Discord: OpenRouter's, very long)
-    const keys = several && subs.every((q) => !q.windows?.length && !q.plan) && subs.some((q) => q.balance);
-    const sum = keys && keysSum(subs);
-    if (sum) {
-      const s = el("span", "quota-sum", t("{sum} in all", { sum }));
-      s.title = keysSumTip(subs);
-      head.append(s);
-    }
-    const all = !keys && several && quotaAllOf(subs);
+    const keys = several && subs.every((q) => !q.windows?.length && !q.plan) && subs.some((q) => q.kind === "balance" || q.balance);
+    const all = several && quotaAllOf(subs, "", Infinity, keys);
     if (all) card.append(all);
     const shut = all && quotaAllFolded(first.provider); // quotaall.js
     // many accounts (Linx on X: twenty-odd): the same, each a row
@@ -16505,7 +16499,7 @@ function renderQuotas(lazy) {
     }
     if (figures) head.append(usageAcctFold(first, !lone));
     head.append(quotaCardMore(card, subs)); // its menu, where it is seen (page.js)
-    if (keys && (folded.size || usageKeysAll.has(first.provider))) card.append(keysMore(first.provider, folded.size));
+    if (keys && !shut && (folded.size || usageKeysAll.has(first.provider))) card.append(keysMore(first.provider, folded.size));
     if (accts && (folded.size || usageAcctsAll.has(first.provider))) card.append(acctsMore(first.provider, folded.size));
     subscriptions.append(card);
   }

@@ -798,15 +798,18 @@ function sharedKeysNote(q) {
 }
 // keysSum: the keys' balances added up, written as theirs are ("$12.50"),
 // when each is one amount in the same currency; "" otherwise
-function keysSum(subs) {
+function keysSum(subs, fresh = false) {
   let total = 0, unit = null;
   for (const q of subs) {
     const m = !q.error && !q.balanceParts?.length && (q.balance || "").match(/^([^\d-]*)(-?\d[\d,]*(?:\.\d+)?)(\D*)$/);
     if (!m) return "";
     const u = m[1] + "|" + m[3];
+    if (fresh && (q.asOf || q.readError || q.creditsPool || !(m[1] + m[3]).trim() || /^\s*[kmb万亿]/i.test(m[3])
+        || !/^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(m[2]))) return "";
     if (unit != null && u !== unit) return "";
     unit = u;
     total += Number(m[2].replace(/,/g, ""));
+    if (fresh && !Number.isFinite(total)) return "";
   }
   return balanceAmount(subs[0], total);
 }
