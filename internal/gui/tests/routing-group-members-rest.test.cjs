@@ -102,11 +102,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           all: { lines: [], bars: ["og", "wb"] },
           bare: { lines: [["sf/max"].map(member)], bars: [] },
         });
-        // the line stays where the members' line was: under the name, over
-        // the bars. The Tokens row under the bars (tokenLine, a .mem too)
-        // is not a members line
-        const order = await view.locator('.rt-group[data-id="mix"] .main').evaluate((m) => [...m.children].filter((c) => c.offsetParent).map((c) => c.classList.contains("rt-gtok") ? "tok" : c.classList.contains("rt-gquota") ? "bar" : c.classList.contains("mem") ? "mem" : c.className));
-        assert.deepEqual(order.filter((c) => c !== "tok").slice(-4), ["mem", "bar", "bar", "bar"]);
+        // The uncovered member stays between the group name and the bars.
+        // Tokens and Savings also use .mem, but contain no member links.
+        const order = await view.locator('.rt-group[data-id="mix"] .main').evaluate((m) => [...m.children]
+          .filter((c) => c.offsetParent)
+          .flatMap((c) => c.classList.contains("rt-gquota") ? ["bar"] : c.querySelector(".mbr") ? ["mem"] : []));
+        assert.deepEqual(order, ["mem", "bar", "bar", "bar"]);
         const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
         assert.ok(over <= 0, `no sideways scroll (${over}px)`);
 
