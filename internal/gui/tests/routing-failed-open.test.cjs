@@ -11,7 +11,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
-const assets = path.resolve(__dirname, "../assets");
+const assets = path.resolve(process.env.MAGPIE_ASSETS || path.join(__dirname, "../assets"));
 const now = new Date();
 const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
 const at = (i) => new Date(now.getTime() - (i + 1) * 60e3).toISOString();
@@ -22,6 +22,15 @@ const base = (i) => ({ id: 100 - i, seq: 100 - i, time: at(i), agent: "codex", m
 const routes = [
   { ...base(0), order: [key], tries: [{ id: key.id, model: key.model, start: at(0), done: true, status: 200, ms: 900 }], status: 200, ms: 900 },
   { ...base(1), order: null, tries: [{ id: key.id, model: key.model, start: at(1), done: true, status: 400, ms: 6500, error: vendor }], status: 400, ms: 6500, error: vendor },
+  { ...base(2), model: "group/example", provider: "example", order: null, tries: [
+    { id: "relay-a#hidden-account", model: "actual-a", start: at(2), done: true, status: 502, fail: "offline" },
+    { id: "relay-b", model: "actual-b", start: at(2), done: true, status: 200, fail: "other" },
+  ], status: 200, fail: "other" },
+  { ...base(3), model: "auto/requested", provider: "auto", order: null, tries: [
+    { id: "relay-c", start: at(3), done: true, fail: "unreached" },
+    { id: "relay-d", model: "actual-d", start: at(3), done: true, status: 200 },
+  ], status: 200 },
+  { ...base(4), model: "auto/no-attempt", provider: "auto", order: null, tries: [], status: 503, error: "no capacity" },
 ];
 
 function serve(lang, live) {
@@ -80,6 +89,19 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
         const row = page.locator(".rt-req").nth(1);
         assert.match(await row.textContent(), /400/);
+        const rows = page.locator(".rt-req");
+        assert.equal(await rows.nth(0).locator(".attempts").count(), 0, "don't add a line to ordinary success");
+        const broken = rows.nth(2), finished = rows.nth(3);
+        assert.equal(await broken.locator(".asked .m").textContent(), "group/example");
+        assert.match(await broken.locator(".to .said").textContent(), lang === "en" ? /200 · failed/ : /200 · 失败/);
+        const failedTries = await broken.locator(".attempts").textContent({ timeout: 1000 });
+        assert.match(failedTries, /relay-a \/ actual-a.*502.*relay-b \/ actual-b.*200/);
+        assert.match(failedTries, lang === "en" ? /200 · failed/ : /200 · 失败/);
+        assert(!failedTries.includes("hidden-account"), failedTries);
+        assert(await broken.getAttribute("title").then((tip) => tip.includes(failedTries)));
+        const fallback = await finished.locator(".attempts").textContent();
+        assert.match(fallback, lang === "en" ? /relay-c \/ Unknown.*relay-d \/ actual-d.*200/ : /relay-c \/ 未知.*relay-d \/ actual-d.*200/);
+        assert.match(await rows.nth(4).locator(".attempts").textContent(), lang === "en" ? /No attempt recorded/ : /没有尝试记录/);
         // Live, the page follows the newest request and draws its story above
         // the list once the trace is in; measure after that, not mid-load.
         if (live) await page.locator(".rt-req").nth(0).and(page.locator('[aria-pressed="true"]')).waitFor();
