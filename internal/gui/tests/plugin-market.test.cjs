@@ -16,7 +16,7 @@ const assets = path.resolve(__dirname, "../assets");
 
 const listings = [
   { package: "@magpie-community/opencode-zed-auth", name: "Zed", icon: "zed", providers: ["zed"], community: true, replaces: "zed",
-    summary: { en: "Claude, GPT, Gemini and Grok hosted by Zed, on your Zed plan.", zh: "用 Zed 订阅使用 Zed 托管的 Claude、GPT、Gemini 和 Grok。" },
+    summary: { en: "Claude, GPT, Gemini and Grok hosted by Zed, on your Zed plan.", zh: "用 Zed 订阅使用 Zed 托管的 Claude、GPT、Gemini 和 Grok。", "zh-TW": "用 Zed 訂閱使用 Zed 託管的 Claude、GPT、Gemini 和 Grok。" },
     npm: { version: "0.1.0", weekly: 120, license: "MIT", repository: "https://github.com/magpie-community/plugins" } },
   { package: "@magpie-community/opencode-qoder-auth", name: "Qoder", icon: "qoder", providers: ["qoder"], community: true,
     summary: { en: "Your Qoder subscription.", zh: "Qoder 订阅。" }, npm: { weekly: 0 } },
@@ -46,10 +46,10 @@ const README = [
   "<img src=\"https://evil.test/x.png\"> <script>window.pwned = 1</script>",
 ].join("\n");
 
-function server(lang, asked) {
+function server(lang, asked, registry = listings) {
   const installed = [{ spec: "opencode-broken", error: "Cannot find module 'x'", providers: [], version: "1.0.0" }];
   const subs = [];
-  const market = () => ({ listings, state: { bun: true, bunVersion: "1.3.0", plugins: installed } });
+  const market = () => ({ listings: registry, state: { bun: true, bunVersion: "1.3.0", plugins: installed } });
   return async (route) => {
     const url = new URL(route.request().url());
     const json = (data) => route.fulfill({ json: data });
@@ -252,5 +252,34 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(errors, []);
       });
     }
+  });
+}
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": Plugins uses the full locale for registry summaries before fallbacks", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const ctx = await browser.newContext({ viewport: { width: 860, height: 740 }, reducedMotion: "reduce", locale: "en-US" });
+    t.after(() => ctx.close());
+    const page = await ctx.newPage(), errors = [], asked = [];
+    page.setDefaultTimeout(5000);
+    page.on("pageerror", (e) => errors.push(e.message));
+    const items = listings.map((x) => x.name === "Gemini" ? { ...x, summary: { en: x.summary.en } } : x);
+    await page.route("**/*", server("zh-TW", asked, items));
+    await page.goto("http://magpie.test/?view=plugins");
+    const view = page.locator("#view-plugins");
+    const summary = (name) => view.locator(".pm-card").filter({ hasText: name }).locator(".pm-sum").first();
+    await summary("Zed").waitFor();
+    assert.equal(await summary("Zed").textContent(), listings[0].summary["zh-TW"]);
+    assert.equal(await summary("GitHub Copilot").textContent(), listings[2].summary.zh);
+    assert.equal(await summary("Gemini").textContent(), listings[3].summary.en);
+    assert.match(await view.locator(".pm-write").getAttribute("href"), /docs\/zh\/plugins$/);
+    for (const [lang, docs] of [["zh", "zh/"], ["ja", "ja/"], ["en", ""]]) {
+      await page.evaluate((lang) => { setLocale(lang); return loadPlugins(); }, lang);
+      const expected = listings[0].summary[lang] || listings[0].summary.en;
+      await summary("Zed").filter({ hasText: expected }).waitFor();
+      assert.equal(await view.locator(".pm-write").getAttribute("href"), `https://usemagpie.ai/docs/${docs}plugins`);
+    }
+    assert.deepEqual(errors, []);
   });
 }

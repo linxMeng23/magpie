@@ -65,12 +65,16 @@
     const u = s.replace(/^git\+/, "").replace(/\.git$/, "");
     return /^https?:\/\//.test(u) ? u : "";
   };
-  const lang = () => (document.documentElement.lang || "en").slice(0, 2);
-  const summary = (l) => l.summary?.[lang()] || l.summary?.en || l.npm?.description || "";
+  const lang = () => document.documentElement.lang || "en";
+  const summaryInLocale = (l) => {
+    const tag = lang();
+    return l.summary?.[tag] || l.summary?.[tag.split("-")[0]];
+  };
+  const summary = (l) => summaryInLocale(l) || l.summary?.en || l.npm?.description || "";
   // a listing's summary in the GUI's language when it has none in it
   // (aboutIn, plugins/library/abouts.js); a folder's or a git plugin's
   // words may be the user's own, and stay as they are
-  const sumIn = (p, l) => (l.summary?.[lang()] || !l.github && (isPath(l.package) || isGit(l.package)) ? p : window.aboutIn?.(p, l.name, summary(l)) || p);
+  const sumIn = (p, l) => (summaryInLocale(l) || !l.github && (isPath(l.package) || isGit(l.package)) ? p : window.aboutIn?.(p, l.name, summary(l)) || p);
   const count = (n) => n >= 1e6 ? (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k" : String(n || 0);
   // a repository tagged magpie-plugin is installed by whichever spec
   // names it (github:owner/repo, its page's or a git URL), never by its
@@ -1229,7 +1233,7 @@
     // the docs in the reader's language: the site has en, zh and ja, and
     // Chinese is nearer a zh-TW reader than English is
     const how = el("a", "pm-link pm-write", "");
-    how.href = "https://usemagpie.ai/docs/" + ({ zh: "zh/", "zh-TW": "zh/", ja: "ja/" }[lang()] || "") + "plugins";
+    how.href = "https://usemagpie.ai/docs/" + ({ zh: "zh/", ja: "ja/" }[language.split("-")[0]] || "") + "plugins";
     how.append(el("span", "", t("Write a plugin")), glyph(OUTL, 11, 1.5));
     how.onclick = (ev) => { ev.preventDefault(); api("open", { url: how.href }).catch(() => {}); };
     box.append(trust, how);
