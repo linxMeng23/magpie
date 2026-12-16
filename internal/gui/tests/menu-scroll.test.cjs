@@ -37,6 +37,7 @@ async function serve(route) {
   if (url.pathname === "/api/sessions/overview") return json({ count: sessions.length, days: [sessions.length], top: { tokens: [], cost: [], active: [] } });
   if (url.pathname === "/api/update" || url.pathname === "/api/update/using" || url.pathname === "/api/drift") return json({});
   if (url.pathname === "/api/agents/cli") return json({ agents: {}, pending: false });
+  if (url.pathname === "/api/agents/remote" && route.request().method() === "GET") return json({ agents: [] });
   if (url.pathname === "/api/groups") return json({ groups: [] });
   // the Routing card's savings, and the page saying it went from view: none
   if (url.pathname === "/api/groups/savings" || url.pathname === "/api/groups/saved" || url.pathname === "/api/page-away") return json({});
