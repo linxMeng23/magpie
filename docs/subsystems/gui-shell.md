@@ -2013,6 +2013,12 @@ covers it in both engines, every language and a narrow window.
 - `POST /api/settings/codex-images` sets where Codex's own image tool draws ("Codex image generation" under the Codex sheet's Advanced, first in it, the fold open while it is set: `AGENT_PREFS_FOLDED`, `drawCodexImages` (drawn with `drawCodexAsync`) and `ownFieldsFold` in agentcompact.js; kaitalinq on Discord): an empty value (the ChatGPT accounts, as before), `session` (the provider the conversation's turn went to; "Same as the session"), or an image model's ID among the state's `imageGenModels` (what Settings › Models › Images offers). A chat model or an unknown ID is refused and the saved value kept; the Settings page's other saves keep it (`settingsapi`). See `TestCodexImagesSetting` in [`codex_images_test.go`](../../internal/gui/codex_images_test.go) and `codex-images.test.cjs`.
 - `Settings -> Sync and backup` and `/api/davsync/{action}` configure and run encrypted WebDAV, S3 or GitHub setup sync. They share the CLI's operations and expose credential presence, never the secrets. State, merge, failure and compatibility behavior are described in [Sync and backup](sync-backup.md).
 
+The Requests pager with multiple pages accepts a page number (#4994).
+A jump reads only that page (100 rows), keeping the filters and the
+whole filtered CSV export. If history has shrunk past the open page,
+the next read recovers on page one.
+
+
 `openModal` makes the background inert when an editor opens fresh, leaving
 confirmations and menus interactive through redraws. The status pill
 (`#status`) stays live too, while the rest of its footer is inert, so a

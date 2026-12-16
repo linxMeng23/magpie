@@ -2803,6 +2803,13 @@ async function loadLedger(quiet) {
     throw e;
   }
   if (want !== ledParams({ offset: ledOffset, limit: LED_PAGE })) return; // another page or filter was picked meanwhile
+  // History can be cleared or expire while a later page is open. Its
+  // stale offset returned no rows; page one is always valid, even if the
+  // count changes again before that single recovery read completes.
+  if (ledOffset && ledOffset >= l.total) {
+    ledOffset = 0;
+    if (l.total) return loadLedger(quiet);
+  }
   ledPending(false);
   if (quiet && JSON.stringify(l) === JSON.stringify(ledger)) return;
   if (quiet === "open") {
@@ -5050,6 +5057,7 @@ function renderLedger() {
 
   // a page at a time: the newest first
   pager.hidden = l.total <= LED_PAGE;
+  const focusJump = pager.querySelector("form")?.contains(document.activeElement);
   pager.replaceChildren();
   if (!pager.hidden) {
     const prev = el("button", "text", t("Newer"));
@@ -5059,6 +5067,28 @@ function renderLedger() {
     prev.onclick = () => { ledOffset = Math.max(0, l.offset - LED_PAGE); loadLedger().catch((e) => status(e.message, "err")); };
     next.onclick = () => { ledOffset = l.offset + LED_PAGE; loadLedger().catch((e) => status(e.message, "err")); };
     pager.append(prev, el("span", "", t("{a}–{b} of {n}", { a: ledNum(l.offset + 1), b: ledNum(l.offset + l.rows.length), n: ledNum(l.total) })), next);
+    const form = el("form", "led-page-jump"), jump = el("input"), go = el("button", "text", t("Go to page"));
+    const current = Math.floor(l.offset / LED_PAGE) + 1, pages = Math.ceil(l.total / LED_PAGE);
+    jump.type = "number";
+    jump.min = "1";
+    jump.max = String(pages);
+    jump.value = String(current);
+    jump.setAttribute("aria-label", t("Page number"));
+    go.type = "submit";
+    form.noValidate = true;
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const entered = jump.valueAsNumber;
+      if (!Number.isInteger(entered)) { jump.value = String(current); return; }
+      const page = Math.min(pages, Math.max(1, entered)), offset = (page - 1) * LED_PAGE;
+      jump.value = String(page);
+      if (offset === ledOffset && offset === l.offset) return;
+      ledOffset = offset;
+      loadLedger().catch((err) => status(err.message, "err"));
+    };
+    form.append(jump, go);
+    pager.append(form);
+    if (focusJump) jump.focus(NO_SCROLL);
   }
   $("#ledNote").textContent = t("Each request's tokens as its provider reported them; the cost estimated using effective model prices, including custom prices. Export CSV saves every page.");
 }
