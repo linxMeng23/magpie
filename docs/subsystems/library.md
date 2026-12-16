@@ -120,6 +120,11 @@ filtering and updates. A repository group without an icon, or whose icon
 fails to load, shows its display name's initial, as the market's `logo`
 does (`mark` with a name).
 
+When Skills is grouped by source, Contents in its sticky header tracks
+the current section. Pick a listed group or part to jump below the header;
+only the chosen section and its parent open as needed. The menu lists
+only the groups and parts that match the current filter.
+
 ## Runtime path
 
 Find skills and the Discover repository sheet group probe results by the
