@@ -57,6 +57,8 @@ curl -fsSL https://usemagpie.ai/install.sh | sh
 
 <sub>Mac builds are signed and notarised, every release file carries a GitHub Actions build attestation (`gh attestation verify <file> -R yetone/magpie-releases`), and every build updates itself. On Linux the script installs the desktop app, and on a desktop without WebKitGTK 4.1 installs it first with your package manager (sudo asks for your password); with no desktop, or no terminal to ask at, it installs the terminal build and says which package to add. `--gui` or `--tui` chooses. Behind a firewall, use `--proxy` or `--mirror`. With Nix, `nix profile install github:yetone/magpie-releases` (`#magpie-cli` for the terminal build; Linux and Apple silicon Macs, updated with each release). Or `go install github.com/yetone/magpie@latest`, or the [Docker image](https://usemagpie.ai/docs/docker). Remove magpie with `curl -fsSL https://usemagpie.ai/install.sh | sh -s -- --uninstall`: it puts your agents back as they were, then takes off what the script installed (with magpie deleted already, it downloads one to put them back); your settings in `~/.config/magpie` stay unless you add `--purge`.</sub>
 
+On Windows with Scoop, `scoop install extras/magpie-ai` adds the desktop shortcut, not a `magpie` command. For terminal use, run `scoop install main/magpie-ai-cli`, then use `magpie-cli` in place of `magpie` in the examples below (for example, `magpie-cli --help`).
+
 **2 · Add a provider.** Open magpie and go to **Providers → Add provider**. Pick a preset and paste a key, or sign in with a subscription.
 
 **3 · Pick a model** for each agent on the **Agents** page. Start a new session and it's on the new model.
