@@ -11800,7 +11800,7 @@ function renderModels(p) {
       : bestChosen() && !draft.unlisted ? t(BEST_TIP, { n: 24 })
       : freeChosen() && !draft.unlisted ? t(FREE_TIP)
       : draft.unlisted ? t(picks ? "Agents don't see them: only the routing groups they are in use them." : "Vendor's list: agents don't see it, the routing groups its models are in use up to {n} of it (dashed). Click a dashed one to pick just it.", { n: 24 })
-      : t(picks ? "Agents see the models picked." : "Vendor's list: agents see up to {n} of its models (dashed), and those it lists later. Click a dashed one to pick just it.", { n: 24 });
+      : t(picks ? "Agents see the models picked. New models may stay out after partial picks." : "Vendor's list: up to {n} models (dashed). Clear search and use Select all to pick every compatible model.", { n: 24 });
     drawLost();
     drawHiders();
   };
@@ -12297,7 +12297,9 @@ function renderModels(p) {
     // and each key's own models from a test of every key (keytests.js)
     window.keyFit?.(p, workOn);
   };
+  const why = el("div", "hint");
   if (!decideOnly(p)) { box.append(serves); queueMicrotask(drawServes); }
+  box.append(why);
   if (q || p.models.length > 1) {
     if (q) { q.oninput = draw; bulk.prepend(q); }
     box.append(bulk);
@@ -12400,7 +12402,6 @@ function renderModels(p) {
   // a plugin whose list failed shows its defaults (Cursor's Auto alone):
   // why, rather than a short list that looks like the account's
   if (p.listError) box.append(el("div", "hint model-hint warn list-error", t("{p} couldn't list its models: {error}", { p: p.name, error: p.listError })));
-  const why = el("div", "hint");
   const [tk, cb] = tick(t("Only through routing groups"), !!draft.unlisted);
   cb.onchange = () => { draft.unlisted = cb.checked; draw(); };
   tk.title = t("Its models leave the list agents pick from; the routing groups they are in still use them");
@@ -12419,7 +12420,7 @@ function renderModels(p) {
   }
   const lost = el("div", "hint model-hint warn");
   const hid = el("div", "hint model-hint agent-hides");
-  box.append(why, lost, hid);
+  box.append(lost, hid);
   draw();
   return box;
 }
