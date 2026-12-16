@@ -73,6 +73,7 @@ magpie.plugin("usage", (ctx) => {
       <span id="ledRoute" hidden><span id="ledRouteLabel"></span><button class="text" id="ledRouteClear" type="button" data-tt="Clear filter" aria-label="Clear filter">×</button></span>
       <span class="grow"></span>
       <input class="sess-filter" id="ledQ" type="search" spellcheck="false" autocomplete="off" placeholder="Search models, providers, sessions" data-tp>
+      <button class="text" id="ledResetFilters" type="button" hidden data-t>Reset filters</button>
       <button class="text" id="ledExport" type="button" title="Save every request listed, all pages, as a CSV file in Downloads" data-tt><span data-t>Export CSV</span></button>
     </div>
     <p class="usage-note" id="ledScope" data-t>Calls through magpie or not; local rejections excluded from totals.</p>

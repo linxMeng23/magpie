@@ -2717,6 +2717,7 @@ function ledRouteOff() {
   ledBeforeRoute = null;
   $("#ledQ").value = ledQuery;
 }
+const ledHasFilters = () => !!(ledPurpose || ledDay || ledRoute || ledAgent || ledProvider || ledAccount || ledComputer || ledCallerKey || ledModel || ledVia || ledFailed || ledRetried || ledQuery.trim());
 // ledLeave: the reader leaves the Requests; what a click lent them goes
 // (the rows drawn for them aren't shown again on the way back)
 function ledLeave(away) {
@@ -4790,6 +4791,7 @@ function renderLedger() {
     via.replaceChildren();
     via.hidden = true;
   }
+  $("#ledResetFilters").hidden = !ledHasFilters();
   const routeFilter = $("#ledRoute");
   routeFilter.hidden = !ledRoute;
   $("#ledRouteLabel").textContent = ledRouteInfo ? t("Request: {what}", { what: new Date(ledRouteInfo.time).toLocaleString(intlLang()) + " · " + ledRouteInfo.model }) : "";
@@ -4806,7 +4808,7 @@ function renderLedger() {
   const pager = $("#ledPager");
   if (!l.total) {
     wrap.classList.add("none");
-    const filtered = ledPurpose || ledDay || ledRoute || ledAgent || ledProvider || ledAccount || ledComputer || ledCallerKey || ledModel || ledVia || ledFailed || ledRetried || ledQuery.trim();
+    const filtered = ledHasFilters();
     const none = noCallsIn(period);
     wrap.replaceChildren(el("div", "led-none", filtered ? t("No requests match these filters.") : t(none, { n: periodHours(period) })));
     if (!filtered) readsNote(wrap.firstChild);
@@ -5077,6 +5079,19 @@ function renderLedger() {
     if (e.isComposing || e.keyCode === 229) return; // the input method's own Enter or Escape
     if (e.key === "Enter") { ledTyped(); ledBy(); }
     else if (e.key === "Escape" && e.target.value) { e.stopPropagation(); e.target.value = ""; ledQuery = ""; ledModel = ""; ledOwn("model"); ledBy(); }
+  };
+  $("#ledResetFilters").onclick = () => {
+    const search = $("#ledQ");
+    search.focus(NO_SCROLL);
+    // Routing's temporary view uses All time; restore the reader's range
+    // before removing both the route and any former filters.
+    if (ledRoute) ledRouteOff();
+    for (const clear of Object.values(LED_UNLEND)) clear();
+    ledAccount = "";
+    ledFailed = ledRetried = false;
+    ledLent.clear();
+    $("#ledResetFilters").hidden = true;
+    ledBy();
   };
   $("#ledExport").onclick = async () => {
     const b = $("#ledExport");
