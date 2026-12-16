@@ -19214,7 +19214,8 @@ function drawLedColumns(box, l, split, metric, compact, chooseDay, focusDay) {
   // wrote, and each one told apart is a mark at its own speed on it (#860);
   // so is a first token's wait
   const speed = ledMean(metric);
-  const max = Math.max(0, ...totals, ...(speed ? pts.flatMap((p) => Object.values(p.by?.[split] || {}).map((x) => ledPart(metric, x))) : []));
+  // Lines can set the scale from their individual series instead.
+  const max = box.scale ?? Math.max(...totals, ...(speed ? pts.flatMap(p => Object.values(p.by?.[split] || {}).map(x => ledPart(metric, x))) : []));
   if (!(max > 0)) {
     plot.append(el("div", "none", t(metric === "cost" ? "No known price for these requests" : speed ? "No streamed replies timed in this period" : metric === "traffic" ? "No traffic counted in this period" : "Nothing in this period")));
     return;

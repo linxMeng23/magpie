@@ -3921,19 +3921,27 @@ function ledCurve(ps, from = "M") {
   return d;
 }
 
-function ledLines(g, Y, x0, slot, segs) {
+// The exact independent series the chart will plot: seven named series
+// and the remaining total as Other. Use these same values to set its axis.
+function ledLineParts(l, split, metric) {
+  const pts = l.series || [];
+  const { top } = ledCategories(l.chartBy ? { by: l.chartBy } : l, split, metric, true);
+  const parts = top.map((c) => [c.id, c.color, pts.map((p) => ledPart(metric, p.by?.[split]?.[c.id] || {}))]);
+  parts.push(["\0other", "var(--faint)", pts.map((p, i) => Math.max(0, ledValue(metric, p) - parts.reduce((a, x) => a + x[2][i], 0)))]);
+  return parts;
+}
+
+function ledLines(g, Y, x0, slot, segs, parts) {
   const l = ledger, pts = l?.series || [], metric = ledMetric, split = ledSplit;
   for (const r of segs) r.remove();
   segs.length = 0;
   if (!l) return;
   const speed = ledMean(metric);
-  const { top, list } = ledCategories(l.chartBy ? { by: l.chartBy } : l, split, metric, true);
   const X = (i) => x0 + slot * i, dot = slot >= 12 ? 4.5 : 3;
   const at = (i, v) => [X(i), Y(v)];
   // each one goes under those before it, so a band never covers
   // the line under it
   let head = null;
-  const totals = pts.map((p) => ledValue(metric, p));
   // one series: its line, the dots at its points and the band under it
   const series = (key, color, vals, base, dashed) => {
     const s = sv("g", { class: "col ln", "data-k": key, "data-day": l.day || "", "data-color": color }, { stroke: color });
@@ -3959,14 +3967,13 @@ function ledLines(g, Y, x0, slot, segs) {
     segs.push(s);
   };
   if (speed) {
-    series("\0all", "var(--muted)", totals.map((v) => (v > 0 ? v : null)), null, true);
+    const { top, list } = ledCategories(l.chartBy ? { by: l.chartBy } : l, split, metric, true);
+    series("\0all", "var(--muted)", pts.map((p) => ledValue(metric, p)).map((v) => v > 0 ? v : null), null, true);
     const rest = new Map(pts.flatMap((p) => ledOthers(p.by?.[split] || {}, top, list, metric)).map((c) => [c.id, c]));
     for (const c of [...top, ...rest.values()]) series(c.id, c.color, pts.map((p) => ledPart(metric, p.by?.[split]?.[c.id] || {}) || null));
     return;
   }
   const under = pts.map(() => 0);
-  const parts = top.map((c) => [c.id, c.color, pts.map((p) => ledPart(metric, p.by?.[split]?.[c.id] || {}))]);
-  parts.push(["\0other", "var(--faint)", pts.map((p, i) => Math.max(0, totals[i] - parts.reduce((a, x) => a + x[2][i], 0)))]);
   for (const [key, color, vs] of parts) {
     if (vs.some((v) => v > 0)) series(key, color, vs, under);
   }
@@ -3991,7 +3998,9 @@ function drawLedTrend() {
   if (ledSplit === "callerKey" && !keyed) ledSplit = "model";
   pill($("#ledSplit"), "ledSplit", LED_SPLITS.filter(([id]) => id !== "callerKey" || keyed), ledSplit, (id) => { ledSplit = id; drawLedTrend(); });
   const chart = $("#ledChart"), rank = $("#ledRank");
-  chart.drawn = ledLine ? ledLines : null;
+  const parts = ledLine && !ledMean(ledMetric) ? ledLineParts(l, ledSplit, ledMetric) : null;
+  chart.scale = parts ? Math.max(0, ...parts.map(([, , vs]) => Math.max(0, ...vs))) : null;
+  chart.drawn = ledLine ? (...args) => ledLines(...args, parts) : null;
   drawLedColumns(chart, l, ledSplit, ledMetric, false, (day) => {
     ledDay = ledDay === day ? "" : day;
     ledLent.add("day");
