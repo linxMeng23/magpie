@@ -164,6 +164,58 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 }
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": long names cannot push skill counts out of the scrolling Agent menu", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
+    t.after(() => browser.close());
+    const roster = Array.from({ length: 13 }, (_, i) => agent("demo-" + i,
+      i === 0 ? "Claude Code · Demo Account with a long profile display name" : "Agent " + i,
+      "claudecode-color"));
+    lib = () => ({ ...full(), agents: roster,
+      skills: Array.from({ length: 42 }, (_, i) => skill("demo-skill-" + i, roster
+        .filter((_, j) => j === 1 || i === 0).map((a) => a.id))),
+      foundSkills: [] });
+    web = true;
+    const ctx = await browser.newContext({ reducedMotion: "reduce", locale: "en-US" });
+    t.after(() => ctx.close());
+    await ctx.addInitScript(() => localStorage.setItem("magpie.libTab", "skills"));
+    const page = await ctx.newPage(), writes = [];
+    await page.route("**/*", server("en", writes));
+    await page.goto("http://magpie.test/");
+    // Reserve a classic scrollbar gutter even when the test platform uses
+    // overlay scrollbars, as on a Mac with "Always" selected.
+    await page.addStyleTag({ content: ".lib-agentmenu { scrollbar-gutter: stable; } .lib-agentmenu::-webkit-scrollbar { width: 10px; }" });
+    await page.locator('button[data-view="library"]').click();
+    const pick = page.locator("#view-library .lib-skillshead .lib-skillagent");
+    for (const width of [880, 420]) {
+      await page.setViewportSize({ width, height: 600 });
+      await pick.click();
+      const menu = page.locator(".lib-agentmenu");
+      await menu.waitFor();
+      const metrics = await menu.evaluate((box) => {
+        const left = box.getBoundingClientRect().left + box.clientLeft;
+        return {
+          scrolling: box.scrollHeight > box.clientHeight,
+          overflow: box.scrollWidth - box.clientWidth,
+          clipped: [...box.querySelectorAll(".pm-note")].filter((n) => n.getBoundingClientRect().right > left + box.clientWidth + 1).map((n) => n.textContent),
+          longestEllipsized: [...box.querySelectorAll(".pm-name")].some((n) => n.scrollWidth > n.clientWidth),
+          counts: [...box.querySelectorAll(".pm-note")].map((n) => n.textContent),
+        };
+      });
+      assert.ok(metrics.scrolling, width + "px menu has a vertical scrollbar");
+      assert.deepEqual(metrics.counts, ["42", "1", "42", ...Array(11).fill("1")]);
+      assert.ok(metrics.overflow <= 1, width + "px menu has " + metrics.overflow + "px horizontal overflow");
+      assert.deepEqual(metrics.clipped, [], width + "px: every count fits the content area");
+      assert.ok(metrics.longestEllipsized, "a long name gives up space before the count does");
+      if (width === 880) await page.keyboard.press("Escape");
+      else await menu.locator(".pm-item").last().click();
+      await menu.waitFor({ state: "detached" });
+    }
+    assert.equal((await pick.textContent()).trim(), "Agent 12", "a scrolled-down option still works");
+    assert.deepEqual(writes, [], "filtering never writes to the library");
+  });
+}
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   test(engine + ": with no skill in the library, In your agents' heading has the pick", async (t) => {
     I18N = strings().I18N;
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
