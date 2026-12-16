@@ -36,6 +36,9 @@ func write(t *testing.T, p, s string) {
 }
 
 func TestDesktopApp(t *testing.T) {
+	if filepath.Separator != '/' {
+		t.Skip("Linux desktop entries use slash-separated paths")
+	}
 	root := t.TempDir()
 	user := filepath.Join(root, "home", "applications")
 	sys := filepath.Join(root, "usr", "applications")
