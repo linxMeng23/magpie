@@ -3866,8 +3866,7 @@ document.addEventListener("visibilitychange", () => { if (document.hidden) ledFl
 // the chart's two looks, as a pair of icons beside the metrics: columns
 // (the default) or lines
 const LED_STYLES = [["bars", "Bar chart", "M3.5 13V8.5M8 13V3.5M12.5 13V6.5"], ["line", "Line chart", "M2.5 11.5 6 7.5l3 2.5 4.5-6"]];
-function ledStyle(host) {
-  const cur = ledLine ? "line" : "bars";
+function usageChartStyle(host, cur, slider, pick) {
   host.setAttribute("role", "group");
   host.setAttribute("aria-label", t("Chart style"));
   host.replaceChildren();
@@ -3879,15 +3878,17 @@ function ledStyle(host) {
     b.setAttribute("aria-label", t(name));
     b.setAttribute("aria-pressed", id === cur ? "true" : "false");
     b.append(svg(d, 14, 1.7));
-    b.onclick = () => {
-      if (id === cur) return;
-      ledLine = id === "line";
-      try { localStorage.setItem("magpie.ledChart", id); } catch {}
-      drawLedTrend();
-    };
+    b.onclick = () => { if (id !== cur) pick(id); };
     host.append(b);
   }
-  slide(host, "ledStyle");
+  slide(host, slider);
+}
+function ledStyle(host) {
+  usageChartStyle(host, ledLine ? "line" : "bars", "ledStyle", (id) => {
+    ledLine = id === "line";
+    try { localStorage.setItem("magpie.ledChart", id); } catch {}
+    drawLedTrend();
+  });
 }
 
 // The chart as lines (drawLedColumns' box.drawn): the columns drawn on its
@@ -6015,7 +6016,22 @@ function sessSegs(opts, cur, choose) {
 // hundred days, as a calendar up to a year, week by week past that. It counts
 // tokens (output on top of input, as on the Overview), output tokens alone,
 // messages, sessions at work, cost or active time.
-function renderSessChart(chart, st, used, ov, acts) {
+let sessTrendStyle = "bars";
+try { if (localStorage.getItem("magpie.sessChart") === "line") sessTrendStyle = "line"; } catch {}
+
+// The line uses the same slots, values and axis as the bars. Their hit
+// areas stay in place so day/week tooltips still work in either style.
+function sessTrendLine(bars, buckets, value, peak) {
+  let chart = bars.querySelector(".sess-trend-line");
+  if (!chart) {
+    chart = sv("svg", { class: "sess-trend-line", viewBox: `0 0 ${100 * buckets.length} 100`, preserveAspectRatio: "none", "aria-hidden": "true" });
+    chart.append(sv("path", { fill: "none", "vector-effect": "non-scaling-stroke" }));
+    bars.append(chart);
+  }
+  chart.firstElementChild.setAttribute("d", ledCurve(buckets.map((b, i) => [100 * i + 50, 1 + 98 * (1 - value(b) / peak)])));
+}
+
+function renderSessChart(chart, st, used, ov, acts, changeMetric = false) {
   const perDay = ov.days, msgs = ov.messages;
   const first = sessDate(st.from), last = sessDate(st.to);
   const n = Math.round((last - first) / 864e5) + 1;
@@ -6052,10 +6068,11 @@ function renderSessChart(chart, st, used, ov, acts) {
   // is at work today's numbers change each time: the same days by the same
   // metric keep their bars, filled in again where they are, so the one under
   // the pointer — today's, as often as not — keeps its tooltip (#309)
-  const drawn = [shape, metric, st.from, n, locale, ...Object.values(off).map(Boolean)].join("|");
+  const style = shape === "calendar" ? "bars" : sessTrendStyle;
+  const drawn = [shape, style, metric, st.from, n, locale, ...Object.values(off).map(Boolean)].join("|");
   const same = chart.dataset.drawn === drawn;
   chart.dataset.drawn = drawn;
-  chart.redraw = () => renderSessChart(chart, st, used, ov, acts); // the metrics kept draw what is in now
+  chart.redraw = (changed) => renderSessChart(chart, st, used, ov, acts, changed); // redraw from the latest readings
 
   if (same && shape === "calendar") {
     const lv = sessLevels(days.map(value));
@@ -6106,12 +6123,13 @@ function renderSessChart(chart, st, used, ov, acts) {
     chart.querySelector(".sess-chart-head .peak").textContent = show(peak);
     const bars = chart.querySelectorAll(".bars > .bar");
     buckets.forEach((b, i) => fill(bars[i], b));
+    if (style === "line") sessTrendLine(chart.querySelector(".bars"), buckets, value, peak);
     return;
   }
   chart.replaceChildren();
   chart.classList.remove("cal");
   drawHead().append(el("span", "peak", show(peak)));
-  const bars = el("div", "bars");
+  const bars = el("div", style === "line" ? "bars sess-trend-plot" : "bars");
   const labels = el("div", "labels");
   const k = buckets.length;
   const every = k <= 8 ? 1 : k <= 31 ? Math.ceil(k / 6) : Math.ceil(k / 5);
@@ -6125,7 +6143,9 @@ function renderSessChart(chart, st, used, ov, acts) {
     const end = i === k - 1 && (k - 1) % every >= every / 2;
     labels.append(el("span", "", i % every === 0 || end ? label : ""));
   });
+  if (style === "line") sessTrendLine(bars, buckets, value, peak);
   chart.append(bars, labels);
+  if (changeMetric && !calm()) bars.animate([{ opacity: .6 }, { opacity: 1 }], { duration: 160, easing: "ease-out" });
   fitChartLabels();
 
   function drawHead() {
@@ -6133,9 +6153,21 @@ function renderSessChart(chart, st, used, ov, acts) {
     const seg = sessSegs(SESS_METRICS.map(([id, name]) => [id, name, off[id]]), metric, (id) => {
       sessMetric = id;
       try { localStorage.setItem("magpie.sessMetric", id); } catch {}
-      chart.redraw();
+      chart.redraw(true);
+      chart.querySelector(".sess-chart-head .segs:not(.sess-style) .opt.on")?.focus(NO_SCROLL);
     });
-    head.append(el("span", "label", t(shape === "week" ? "By week" : shape === "day" ? "By day" : "Activity")), seg, el("span", "grow"));
+    head.append(el("span", "label", t(shape === "week" ? "By week" : shape === "day" ? "By day" : "Activity")), seg);
+    if (shape !== "calendar") {
+      const pick = el("span", "segs sess-style");
+      usageChartStyle(pick, style, "sessStyle", (id) => {
+        sessTrendStyle = id;
+        try { localStorage.setItem("magpie.sessChart", id); } catch {}
+        chart.redraw();
+        chart.querySelector(".sess-style .opt.on")?.focus(NO_SCROLL);
+      });
+      head.append(pick);
+    }
+    head.append(el("span", "grow"));
     chart.append(head);
     slide(seg, "sessMetric");
     return head;

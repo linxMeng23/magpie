@@ -2337,6 +2337,10 @@ details.cx-part[open] > summary .cx-h { margin-bottom: 2px; }
 .sess-chart-head .segs { align-self: center; }
 .sess-chart-head .segs .opt { height: 20px; padding: 0 9px; font-size: 11px; }
 .chart .sess-chart-head .peak { margin: 0; align-self: flex-end; }
+#sessChart .sess-trend-plot { position: relative; }
+#sessChart .sess-trend-plot .bar > i { visibility: hidden; }
+#sessChart .sess-trend-line { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#sessChart .sess-trend-line path { stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .sess-list { margin-top: 8px; }
 /* the list is drawn in pages: the button that appends the next one, under
    the rows it follows, as a card's "+N more" is */
