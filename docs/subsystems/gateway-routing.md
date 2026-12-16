@@ -77,6 +77,10 @@ goes to its model (`AutoStandIn`); a group of one that one of the user's
 holds keeps it on until taken out (`foundHeld`, as `SetAutoGroups` does;
 `TestAutoGroupsOfOne`).
 
+The sidebar has a Routing groups tab. With top navigation, the filled
+Routing groups button beside Routing's live view opens the same management
+page (#5626). Neither entry changes the live view or group editing.
+
 The Routing groups page lists the user's own groups first and the found
 ones after them, under a fold of their own ("Found by magpie", with how
 many; `foundFold` in `plugins/routing/client.js`), folded until opened and
