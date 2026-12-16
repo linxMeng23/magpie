@@ -1273,8 +1273,6 @@ function connectSaid(a) {
   return at ? t("Pick magpie's models with {cmd} in {agent}", { cmd: at, agent: a.name }) : t("magpie's models are in {agent}'s model list", { agent: a.name });
 }
 
-// menuOf: b opens a menu, closed now
-const menuOf = (b) => (b.setAttribute("aria-haspopup", "menu"), b.setAttribute("aria-expanded", "false"));
 // libSwitch: a lib-switch button, on or not, named label
 function libSwitch(cls, on, label) {
   const b = el("button", "lib-switch " + cls + (on ? " on" : ""));
@@ -8770,7 +8768,7 @@ function iconPicker(ed) {
     // Discord) or the name's letters (usrname1833)
     const base = () => draft[apiField[draft.api]] || draft.chat || draft.responses || draft.anthropic || "";
     const site = el("button", "text", t("Get icon"));
-    menuOf(site);
+    menuOpener(site);
     site.append(svg(CHEV, 11, 1.7));
     // true when the picture is the icon now (hoobnn)
     const get = async (path, body) => {
@@ -14502,7 +14500,7 @@ function accountCapPill(p, user, cap, direct, forKey, claudeCode) {
     // check's (maoye_eth on X)
     + (claudeCode && (cap || byWindow) ? "\n" + t("Claude Code's auto mode check isn't held by a cap: it may use the room past it") : "")
     + (direct ? "\n\n" + directNote(direct) : "");
-  menuOf(pill);
+  menuOpener(pill);
   const set = (v) => accountAction("provider/accountcap", { id: p.id, account: user, cap: v },
     v ? t("{who} stops at {n}% of each window", { who: refShown(p, user), n: v }) : t("{who} has no usage cap", { who: refShown(p, user) }));
   // a share of the user's own, typed where the pill was
@@ -14565,7 +14563,7 @@ function laneLimitPill(p, ref, who, name) {
   pill.dataset.provider = p.id;
   pill.dataset.ref = ref;
   pill.dataset.who = who;
-  menuOf(pill);
+  menuOpener(pill);
   laneText(pill);
   const own = laneOwnOf(p, ref);
   const set = (v) => accountAction("provider/accountconcurrency", { id: p.id, account: ref, limit: v },
@@ -15585,6 +15583,9 @@ function openProtoMenu(anchor, opts, value, choose, head = "Protocol this key sp
   // Only the reader's scroll dismisses it; the click guard holds its anchor.
   const scroll = (e) => {
     if (box.contains(e.target) || live && !readerTurn()) return;
+    // A framed editor may restore its scroll as focus goes to this menu.
+    // Keep the menu at its anchor, but still dismiss it on the reader's scroll.
+    if ((!readerTurn() || purposeUntil === guardUntil) && e.target === anchor.closest(".editor.framed > .ebody")) return box.placed();
     if (scrollCloses(box, e)) closeProtoMenu();
   };
   const keys = (e) => {
@@ -17879,7 +17880,7 @@ function panelFirstMenu(qs, f) {
   b.type = "button";
   b.title = t("{n} accounts", { n: qs.length });
   b.setAttribute("aria-label", b.title);
-  menuOf(b);
+  menuOpener(b);
   b.append(el("span", "", String(qs.length)), svg(CHEV, 9, 1.8));
   b.onclick = (e) => { e.stopPropagation(); if (b.classList.contains("open")) return closeProtoMenu(); import("./panelfirst.js").then(() => panelFirstOpen(b, qs, f), statusErr); };
   return b;
