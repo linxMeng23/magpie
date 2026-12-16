@@ -2473,6 +2473,9 @@ curl -s localhost:3425/v1/systemone -H 'Authorization: Bearer magpie' \
   -d '{"model":"group/jevs","state":{"message":"fix the login bug"},"questions":{"intent":{"type":"choice","choices":["bug","feature"]}}}'
 ```
 
+See [Pick reasoning per turn with Jev](#pick-reasoning-per-turn-with-jev)
+for the group editor and command-line setup.
+
 The Routing page's Requests list defaults to the time-ordered By request view.
 Choose By session to group calls by the agent's session ID; the page remembers
 your choice across reloads. Once there is a gateway key, By key groups them by
@@ -2531,6 +2534,27 @@ so one of a provider magpie has no preset for is listed and skipped. Sign-ins
 skipped; add the subscription in magpie instead. OpenCode is read only when
 you open the dialog: the Providers page's automatic check leaves it out, as
 the file holds every sign-in OpenCode has. magpie never writes to it.
+
+### Pick reasoning per turn with Jev
+
+Add TypeSafe Jev under **Providers → Add provider** with its API key, then open
+**Routing → Routing groups** and edit an existing group. Under **Advanced**,
+set **Effort** to **Picked per turn** (简体中文：**高级 → 推理强度 → 每轮判断**).
+Select **Jev** in **Decided by** (**决策模型**), then save. If the group also
+has intent rules, the same picker is named **Intent told by** (**意图判断模型**).
+
+From the terminal, for an existing group with ID `work`:
+
+```sh
+magpie group set work effort=auto classifier=typesafe/jev-latest
+```
+
+Jev rates the turn at its start. Magpie asks for low, medium, high or xhigh,
+mapped to the model's nearest supported level. Requests that did not ask
+for reasoning (such as a session title) keep that setting. If the classifier
+can't answer, the turn uses the effort the agent asked for. Check the turn's
+details on **Routing** to see the picked effort. Choose **Agent's** or run
+`magpie group set work effort=agent` to turn off per-turn effort selection.
 
 ### How magpie picks an account
 
