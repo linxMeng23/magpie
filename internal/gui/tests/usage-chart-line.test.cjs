@@ -2,8 +2,8 @@
 // The Requests tab's chart can be columns or lines (molvqingtai on Discord):
 // a pair of icons beside the metrics switches it, columns by default, and the
 // choice is kept per viewer, so a reload finds lines still picked and drawn.
-// Lines cover every metric: tokens, cost and requests stacked as the columns
-// are (the top line the total), speeds each at their own with the point's
+// Lines cover every metric: tokens, cost and requests are scaled to their
+// largest visible series, speeds each at their own with the point's
 // own dashed. The tooltip and the ranking's emphasis work over them, the
 // empty period says so, a click moves nothing, a kept value that isn't
 // "line" or a read that throws is columns. Every language, light and dark,
@@ -14,7 +14,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
-const assets = path.resolve(__dirname, "../assets");
+const assets = path.resolve(process.env.MAGPIE_ASSETS || path.join(__dirname, "../assets"));
 const midnight = new Date();
 midnight.setHours(0, 0, 0, 0);
 
@@ -95,16 +95,14 @@ const drawn = (p) => p.evaluate(() => {
   };
 });
 
-// the top of a stacked line chart, at the hour every model has a part in:
-// the highest line ends where the column's top did, the total's height
+// The highest line at an hour every model has a part in.
 const topAt = (p, h) => p.evaluate((h) => {
   // the points a line passes through: each command's last x y
   const at = [...document.querySelectorAll("#ledChart g.ln .line")].map((x) => x.getAttribute("d").split(/[MLC]/).filter(Boolean).map((s) => s.split(" ").map(Number).slice(-2))[h]);
   return at.reduce((a, b) => (b[1] < a[1] ? b : a));
 }, h);
-// the top of the column whose middle is at x
-const colTop = (p, x) => p.evaluate((x) => Math.min(...[...document.querySelectorAll("#ledChart rect.col")]
-  .filter((r) => Math.abs(+r.getAttribute("x") + +r.getAttribute("width") / 2 - x) < 1).map((r) => +r.getAttribute("y"))), x);
+const axis = (p) => p.locator("#ledChart text.axis[text-anchor=end]").first().textContent();
+const ticks = (p) => p.locator("#ledChart .grid").evaluateAll((ls) => ls.map((l) => Number(l.getAttribute("y1"))));
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   test(engine + ": the Requests tab's chart switches between columns and lines, and keeps the choice", async (t) => {
@@ -174,19 +172,19 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
               assert.deepEqual(d.lines.sort(), MODELS.map((m) => m.id).sort(), "a line for each model");
               assert.equal(d.bands, 2, "stacked: a band under each");
 
-              // the highest line at 15:00 is the largest model's own value,
-              // measured against the stacked columns' shared axis
-              for (let i = 0; i < 3; i++) {
+              // Lines scale to their own values (#9612); columns still scale
+              // to their stacked totals. Count happens to round to 8 in both.
+              for (const [i, [value, lineMax, lineLabel, barLabel]] of [
+                [900000, 1000000, "1.0M", "2.0M"], [0.9, 1, "$1.0", "$2.0"], [5, 8, "8", "8"],
+              ].entries()) {
                 await p.locator("#ledMetric .opt").nth(i).click();
-                await p.locator("#ledChart g.ln").first().waitFor();
-                const top = await topAt(p, 15);
+                assert.equal(await axis(p), lineLabel, `metric ${i}: line axis`);
+                const grid = await ticks(p), zero = grid.at(-1);
+                const own = zero - (zero - grid[0]) * value / lineMax;
+                const [, y] = await topAt(p, 15);
+                assert(Math.abs(y - own) < 1, `metric ${i}: the largest model at ${own}, the top line at ${y}`);
                 await p.locator("#ledStyle .opt").nth(0).click();
-                await p.locator("#ledChart rect.col").first().waitFor();
-                const col = await colTop(p, top[0]);
-                const values = MODELS.map((m) => m.per[["tokens", "cost", "calls"][i]]);
-                const zero = Number(await p.locator("#ledChart .grid").last().getAttribute("y1"));
-                const own = zero - (zero - col) * Math.max(...values) / values.reduce((a, b) => a + b, 0);
-                assert(Math.abs(top[1] - own) < 1, `metric ${i}: the largest model at ${own}, the top line at ${top[1]}`);
+                assert.equal(await axis(p), barLabel, `metric ${i}: stacked-bar axis`);
                 await p.locator("#ledStyle .opt").nth(1).click();
                 await p.locator("#ledChart g.ln").first().waitFor();
               }
