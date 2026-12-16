@@ -22455,7 +22455,7 @@ for (const v of document.querySelectorAll(".view")) {
 addEventListener("scroll", () => import("./scrollends.js"), { capture: true, passive: true, once: true });
 
 let settingsLoad = Promise.resolve(); // show()'s read of Settings, for openSettingsAt
-async function show(v) {
+async function show(v, glide = true) {
   const jump = jumpNext;
   jumpNext = false;
   // a built-in page a plugin's page replaces (magpie.page.replaces) opens that
@@ -22500,7 +22500,7 @@ async function show(v) {
   if (mode === "window") {
     markNav(v);
     if (!sideNav()) slide($("#nav"), "nav");
-    else navTopGo($("#nav").querySelector("button[data-view].on"), true);
+    else navTopGo($("#nav").querySelector("button[data-view].on"), glide);
   }
   $("#prefs").classList.toggle("on", v === "settings");
   if (v === "settings") $("#prefs").setAttribute("aria-current", "page"); else $("#prefs").removeAttribute("aria-current");

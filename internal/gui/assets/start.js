@@ -21,7 +21,9 @@ function keptView() {
 }
 const firstView = mode === "window" ? keptView() || (navMine().includes("agents") || gatewayMode ? "providers" : "") : "";
 // from the tray panel's More in Plugins (q): Discover, once show() picked the tab (#3579)
-if (OPEN_VIEWS.includes(firstView)) show(firstView).then(() => view === "plugins" && params.has("q") && window.pluginQuery?.(params.get("q")));
+// A late start.js can find the default row already painted; put the first
+// real selection in place rather than springing away from that row (#4577).
+if (OPEN_VIEWS.includes(firstView)) show(firstView, false).then(() => view === "plugins" && params.has("q") && window.pluginQuery?.(params.get("q")));
 else if (mode === "window" && !gatewayMode && !sideNav()) slide($("#nav"), "nav");
 // in gateway mode the first page is Providers, Agents' tab gone unless none is here
 if (gatewayMode) setGatewayMode(true, gatewayWhy);
