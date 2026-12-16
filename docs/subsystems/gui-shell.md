@@ -75,6 +75,10 @@ origin where you trust all other pages, since paths share a browser origin.
 
 ## Constraints and failure behavior
 
+The sidebar selection is placed on the initial page, even if [the startup
+script](../../internal/gui/assets/start.js) loads after the default row
+has painted (#4577). Subsequent selections still glide where motion is on.
+
 ### Appearance reads
 
 `lookPaint` in [`appearance.js`](../../internal/gui/assets/appearance.js)

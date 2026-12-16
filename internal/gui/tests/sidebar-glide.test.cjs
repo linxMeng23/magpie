@@ -185,3 +185,45 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     });
   });
 }
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: late startup places the sidebar selection on the requested page without gliding`, async (t) => {
+    const browser = await (engine === "chromium" ? playwright.chromium.launch({ channel: "chromium" }) : playwright[engine].launch());
+    const page = await browser.newPage({ viewport: { width: 1024, height: 800 }, reducedMotion: "no-preference" });
+    let releaseStart;
+    const start = new Promise((r) => { releaseStart = r; });
+    t.after(() => { releaseStart(); return browser.close(); });
+    const route = serve("en");
+    await page.route("**/*", async (r) => {
+      if (new URL(r.request().url()).pathname === "/start.js") await start;
+      await route(r);
+    });
+    const opening = page.goto("http://magpie.test/?view=providers");
+    // Keep an early closing page from producing an unhandled rejected goto.
+    opening.catch(() => {});
+    // Paint the Agents default and let its two animation frames pass
+    // before providing the final script that selects Providers.
+    await page.locator("#nav > .nav-top-hl:not([hidden])").waitFor();
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+    await on(page, "agents");
+    await page.evaluate(() => {
+      const nav = document.querySelector("#nav");
+      const to = nav.querySelector('button[data-view="providers"]');
+      const mark = nav.querySelector(".nav-top-hl");
+      const observer = new MutationObserver(() => {
+        if (!to.classList.contains("on")) return;
+        window.__firstSidebar = {
+          mark: mark.getBoundingClientRect().top,
+          row: to.getBoundingClientRect().top
+        };
+        observer.disconnect();
+      });
+      observer.observe(nav, { subtree: true, attributes: true, attributeFilter: ["class"] });
+    });
+    releaseStart();
+    await opening;
+    await page.waitForFunction(() => window.__firstSidebar);
+    const pos = await page.evaluate(() => window.__firstSidebar);
+    assert.ok(Math.abs(pos.mark - pos.row) < 0.5, `initial selection is already on its row: ${JSON.stringify(pos)}`);
+  });
+}
