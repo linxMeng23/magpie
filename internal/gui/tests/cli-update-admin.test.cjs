@@ -44,7 +44,9 @@ function server(lang, answer) {
 }
 
 const row = (id) => `.row.agent[data-id="${id}"]`;
-const base = { error: "Gemini CLI is installed in C:\\Program Files\\nodejs, which only an administrator can change, and …", code: "needs_admin", agent: "Gemini CLI", prefix: PF, command: CMD };
+// The update endpoint names the installer in a needs_admin response. Only
+// npm has a global prefix users can move into their own folder.
+const base = { via: "npm", error: "Gemini CLI is installed in C:\\Program Files\\nodejs, which only an administrator can change, and …", code: "needs_admin", agent: "Gemini CLI", prefix: PF, command: CMD };
 
 const CASES = {
   en: {
