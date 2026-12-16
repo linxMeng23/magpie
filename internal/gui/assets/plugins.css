@@ -14,16 +14,7 @@
 .pm-fact .v.pm-looked { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
 .pm-looked .pm-recheck { display: inline-flex; align-items: center; gap: 5px; margin: -2px -7px -2px -2px; padding: 1px 7px; font-size: 11.5px; }
 .pm-looked .pm-recheck .spin { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: spin .7s linear infinite; }
-.pm-find {
-  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; width: min(280px, 46%);
-  border-radius: 8px; background: var(--pill); color: var(--muted);
-  box-shadow: inset 0 0 0 1px transparent; transition: box-shadow .14s var(--ease), background .14s var(--ease);
-}
-.pm-find:focus-within { background: var(--card); box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
-.pm-find svg { flex: none; }
-.pm-find input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--fg); font: inherit; font-size: 12.5px; }
-.pm-find input::placeholder { color: var(--faint); }
-.pm-find input::-webkit-search-cancel-button { cursor: default; }
+.pm-find { width: min(280px, 46%); }
 .pm-body { gap: 18px; padding: 10px 0 18px; }
 
 /* the week's picks: the day's plugin, the most downloaded, the most starred */

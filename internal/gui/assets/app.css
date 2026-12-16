@@ -5171,7 +5171,31 @@ body:not(.side-nav) #view-settings .set-head::before {
 }
 body:not(.side-nav) #view-settings .set-head.stuck::before { opacity: 1; box-shadow: 0 1px 0 var(--line-2); }
 @supports not (color: color-mix(in srgb, red 50%, blue)) { body:not(.side-nav) #view-settings .set-head::before { background: var(--bg); } }
-.set-q { flex: 0 1 180px; margin-left: auto; min-width: 120px; }
+/* Settings and Plugins use one toolbar search field. Keep its focus ring
+   inside the wrapper so the scrolling header cannot clip it, and give its
+   text field square corners so they cannot clip the selection (#9572). */
+.head-find {
+  display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px;
+  border-radius: 8px; background: var(--pill); color: var(--muted);
+  box-shadow: inset 0 0 0 2px transparent;
+}
+.head-find:focus-within { background: var(--card); box-shadow: inset 0 0 0 2px var(--accent); }
+.head-find > svg { flex: none; }
+.head-find > input[type="search"] {
+  flex: 1; min-width: 0; width: 100%; height: 100%; padding: 0;
+  border: 0; border-radius: 0; outline: none; background: none;
+  color: var(--fg); font: inherit; font-size: 12.5px;
+}
+.head-find > input::placeholder { color: var(--faint); }
+.head-find > input::-webkit-search-cancel-button { cursor: default; }
+@media (forced-colors: active) {
+  .head-find:focus-within { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+@media (max-width: 760px) {
+  body.web .head-find { height: 44px; }
+  body.web .head-find > input[type="search"] { min-height: 0; font-size: 16px; }
+}
+.set-q { flex: 0 1 180px; margin-left: auto; min-width: 120px; max-width: 100%; }
 .set-searching .set-tabs { display: none; }
 .set-searching .set-q { flex: 1 1 100%; width: 100%; margin-left: 0; }
 .set-searching .set-miss { display: none !important; }

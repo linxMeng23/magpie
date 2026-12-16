@@ -20,7 +20,7 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 const { openPart, provPrefsProviders, recordNavigationErrors } = require("./reader.cjs");
 
-const assets = path.resolve(__dirname, "../assets");
+const assets = process.env.MAGPIE_ASSETS || path.resolve(__dirname, "../assets");
 
 function server(lang, posts, web, { provs = ["codex", "claude"], off = [], builtins = undefined } = {}) {
   const cur = {
@@ -76,6 +76,41 @@ const overflow = (page) => page.evaluate(() => {
 });
 
 const LANGS = ["en", "zh", "zh-TW", "ja", "de"];
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": Settings and Plugins have the same unclipped search focus", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await browser.newPage({ viewport: { width: 1190, height: 800 }, reducedMotion: "reduce" });
+    page.setDefaultTimeout(5000);
+    page.setDefaultNavigationTimeout(60000);
+    const serve = server("zh", [], false);
+    await page.route("**/*", (r) => new URL(r.request().url()).hostname === "magpie.test" ? serve(r) : r.abort());
+    await page.goto("http://magpie.test/?view=settings&tab=general");
+    const q = page.locator("#setQ");
+    const focusStyle = async (field) => {
+      await field.fill("设");
+      await field.selectText();
+      return field.evaluate((x) => {
+        const c = getComputedStyle(x), w = getComputedStyle(x.parentElement);
+        return { radius: c.borderRadius, wrapperRadius: w.borderRadius, ring: w.boxShadow,
+          icon: !!x.parentElement.querySelector('svg[aria-hidden="true"]'), selection: [x.selectionStart, x.selectionEnd] };
+      });
+    };
+    const settings = await focusStyle(q);
+    await q.press("Escape");
+    assert.equal(await q.inputValue(), "");
+    await page.evaluate(() => window.show("plugins"));
+    const plugin = page.locator(".pm-find input");
+    const plugins = await focusStyle(plugin);
+    assert.equal(plugins.radius, "0px", "the Plugins input cannot crop selected text at a rounded corner");
+    assert.deepEqual(settings, plugins, "the two toolbar search fields draw the same focus ring and selection");
+    assert.match(settings.ring, /inset/, "the ring stays inside the scrolling toolbar");
+    assert.equal(settings.icon, true);
+    assert.deepEqual(settings.selection, [0, 1]);
+    await plugin.press("Escape");
+    assert.equal(await plugin.inputValue(), "");
+  });
+}
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   test(engine + ": Settings' search", async (t) => {
     assert(["chromium", "webkit"].includes(engine), "BROWSER must be chromium or webkit");
