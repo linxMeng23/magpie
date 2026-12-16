@@ -2061,6 +2061,9 @@ groups, and finder.js offers it while they show. Its toolbar starts with
 `‹ Routing groups` (`.rt-gal-up`), which Escape and the mouse's Back take
 when no group is open and the search isn't focused
 (`group-share.test.cjs`).
+Settings and Plugins share the toolbar search field style. The focus ring
+is inset on its wrapper to stay visible in a scrolling toolbar, while the
+inner text field keeps square corners for text selection.
 The mouse's side buttons go Back and Forward through the window's sub-pages
 as a browser's do (xMopf7RF on X: Usage › Requests › a request, whose
 `‹ Requests` the Back button didn't take), and so do ⌘[ / ⌘] on the Mac and

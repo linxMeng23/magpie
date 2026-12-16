@@ -1002,7 +1002,7 @@
   // commits while it is out lands twice (#1055)
   const headBox = el("div", "lib-head pm-head");
   headRoom.observe(headBox);
-  const find = el("label", "pm-find");
+  const find = el("label", "pm-find head-find");
   const q = el("input");
   q.type = "search";
   q.spellcheck = false;
@@ -1020,7 +1020,9 @@
     drawBody();
   };
   q.onkeydown = (ev) => { ev.stopPropagation(); if (ev.key === "Escape" && q.value) { q.value = ""; q.oninput(); } };
-  find.append(glyph(SEARCH, 13, 1.6), q);
+  const magnifier = glyph(SEARCH, 13, 1.6);
+  magnifier.setAttribute("aria-hidden", "true");
+  find.append(magnifier, q);
 
   // the page's tabs, [id, name]; the phone's More lists them before the
   // page is drawn (phonetabs.js)
