@@ -108,14 +108,17 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       };
       const tops = () => page.evaluate(() => [scrollY, $("#view-agents").scrollTop]);
 
-      // 1. the agent's model list (Pick), the reporter's case
-      let click = await atFoot(entry, 200);
+      // 1. the agent's model list (Pick), the reporter's case. Put the row
+      // lower so the top side has room for the controls and several rows.
+      // Otherwise the short-window fallback spans the anchor (#10185).
+      await row.evaluate((e) => { e.style.marginTop = "145px"; });
+      let click = await atFoot(entry, floor + 200);
       let was = await tops();
       await click();
       const am = page.locator(".am-pop:not(.leaving)");
       await am.waitFor();
       await page.waitForFunction(() => document.querySelector(".am-pop:not(.leaving)")?.getAnimations().length === 0);
-      assert(await am.evaluate((e) => e.classList.contains("up")), "it opens upward");
+      assert(await am.evaluate((e) => e.classList.contains("up")), `it opens upward (anchor ${JSON.stringify(await entry.boundingBox())}, floor ${floor}, popover ${JSON.stringify(await am.boundingBox())})`);
       let b = await am.boundingBox();
       assert(b.y >= floor - 0.5, `the model list's top ${b.y} is under ${floor}`);
       assert(b.y < floor + 40, `the model list still uses the room it has: ${b.y}`);
