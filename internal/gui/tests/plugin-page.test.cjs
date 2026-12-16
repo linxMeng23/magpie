@@ -20,7 +20,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
-const assets = path.resolve(__dirname, "../assets");
+const assets = path.resolve(__dirname, process.env.MAGPIE_ASSETS || "../assets");
 const example = path.resolve(__dirname, "../testdata/page-plugin/page");
 const bridge = path.resolve(__dirname, "../pagebridge.js");
 
@@ -401,6 +401,67 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(errors, [], where);
         await page.context().close();
       }
+    }
+  });
+}
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(`${engine}: a plugin page waits for the registered list on startup without taking over later navigation`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const key = "plugin-glance";
+    for (const variant of ["gateway", "agents hidden", "last kept", "hidden last kept", "unlisted", "left while waiting"]) {
+      await t.test(variant, async () => {
+        const ctx = await browser.newContext({ viewport: { width: 900, height: 740 }, reducedMotion: "reduce" });
+        let ready;
+        const pending = new Promise((resolve) => { ready = resolve; });
+        try {
+          const page = await ctx.newPage();
+          const errors = [];
+          page.setDefaultTimeout(5500);
+          page.setDefaultNavigationTimeout(30000);
+          page.on("pageerror", (err) => errors.push(err.message));
+          await ctx.addInitScript(({ variant, key }) => {
+            if (window.top !== window) return; // the sandboxed plugin frame has no own storage
+            if (variant !== "gateway") localStorage.setItem("magpie.navHidden", JSON.stringify(variant === "hidden last kept" ? ["agents", key] : ["agents"]));
+            if (variant.includes("last kept")) localStorage.setItem("magpie.lastView", key);
+          }, { variant, key });
+          await page.route("**/*", server("en", { reads: [], api: [], options: [] }, plugins));
+          if (variant === "gateway") await page.route("**/boot.js", (route) => route.fulfill({
+            contentType: "text/javascript", body: 'window.bootPrefs = { lang: "en", theme: "light", web: true, gateway: true };',
+          }));
+          await page.route("**/api/plugin-pages", async (route) => {
+            await pending;
+            await route.fulfill({ json: variant === "unlisted" ? pages.slice(1) : pages });
+          });
+          const target = variant.includes("last kept") ? "" : `?view=${key}`;
+          await page.goto("http://magpie.test/" + target);
+          const providers = page.locator("#view-providers");
+          await providers.waitFor();
+          const settings = page.locator("#view-settings");
+          if (variant === "left while waiting") {
+            await page.locator("#prefs").click();
+            await settings.waitFor();
+            // Returning to the same fallback page doesn't restore the startup request.
+            await page.locator('button[data-view="providers"]:visible').click();
+            await providers.waitFor();
+          }
+          ready();
+          const probe = page.locator('button[data-view="plugin-probe"]');
+          await probe.waitFor({ state: "attached" });
+          const shouldOpen = ["gateway", "agents hidden", "last kept"].includes(variant);
+          if (shouldOpen) {
+            await page.locator(`#view-${key}`).waitFor();
+            assert.equal(new URL(page.url()).searchParams.get("view"), key);
+            assert.equal(await page.evaluate(() => localStorage.getItem("magpie.lastView")), key);
+          } else {
+            assert.equal(await providers.isVisible(), true, "missing, hidden or superseded page may not replace the fallback");
+            assert.equal(new URL(page.url()).searchParams.get("view"), "providers");
+            assert.equal(await page.locator(`#view-${key} iframe`).count(), 0);
+          }
+          assert.deepEqual(errors, []);
+        } finally { ready(); await ctx.close(); }
+      });
     }
   });
 }

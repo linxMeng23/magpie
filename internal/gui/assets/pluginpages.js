@@ -269,7 +269,9 @@
     });
   }
 
-  async function load() {
+  let startKey, startNav;
+  async function load(key) {
+    if (key) { startKey = key; startNav = navRevision; }
     loadPanels();
     let list;
     try { list = await api("plugin-pages"); } catch { return; }
@@ -277,6 +279,8 @@
     if (!Array.isArray(list)) return;
     const nav = $("#nav");
     const keys = new Set(list.map((e) => e.key));
+    const want = startNav === navRevision && keys.has(startKey) && startKey;
+    startKey = "";
     // a page whose plugin went off, or away: its tab goes, and the window
     // leaves it if it was open
     for (const b of nav.querySelectorAll("button[data-plugin-page]")) if (!keys.has(b.dataset.view)) b.remove();
@@ -329,7 +333,7 @@
       if (built) {
         built.dataset.replaced = e.key;
         built.after(b);
-        if (view === e.replaces) show(e.key);
+        if (view === e.replaces && !want) show(e.key);
         continue;
       }
       at.after(b);
@@ -344,17 +348,8 @@
     navHides();
     navSubs();
     window.renderNavPages?.();
-    // a reload of a plugin's page, or the one the window was left on,
-    // comes back to it once its tab is there; the one left on not when
-    // it is left out of the sidebar, as a built-in page (start.js)
-    if (view === "agents" && !opened) {
-      opened = true;
-      let want = params.get("view") || "";
-      if (!want) { try { want = localStorage.getItem("magpie.lastView") || ""; } catch { /* none kept */ } if (navMine().includes(want)) want = ""; }
-      if (pages.has(want)) show(want);
-    }
+    if (want) show(want);
   }
-  let opened = false;
 
   // ---- actions ----
 
@@ -478,7 +473,6 @@
   }
 
   window.loadPluginPages = load;
-  load();
   // a new language: the tabs and the panels' heads are titled in it
   let lang = document.documentElement.lang;
   new MutationObserver(() => {
