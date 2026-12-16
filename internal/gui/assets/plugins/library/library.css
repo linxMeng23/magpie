@@ -954,7 +954,7 @@ input.lib-setname:focus { border-color: var(--accent); box-shadow: 0 0 0 3px col
 /* in a narrow window it would show a letter or two: none */
 @media (max-width: 640px) { #view-library .row-head.lib-foundhead:has(> .lib-skillagent:not([hidden])) > .note { display: none; } }
 /* its menu: each agent's icon, its count at the end (as Sessions' agent menu) */
-.pop.proto-menu.lib-agentmenu { width: min(260px, calc(100vw - 16px)); max-height: min(360px, 70vh); overflow-y: auto; }
+.pop.proto-menu.lib-agentmenu { grid-template-columns: minmax(0, 1fr); width: min(260px, calc(100vw - 16px)); max-height: min(360px, 70vh); overflow-y: auto; }
 .lib-agentmenu .pm-item { align-items: center; }
 .lib-agentmenu .pm-words { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 1; min-width: 0; }
 .lib-agentmenu .pm-name { min-width: 0; overflow: var(--line-clip, hidden); text-overflow: ellipsis; white-space: nowrap; }
