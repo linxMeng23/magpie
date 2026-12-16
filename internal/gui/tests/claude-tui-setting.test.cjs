@@ -7,7 +7,7 @@
 // page not moved, and TUI turns it back. In English, Chinese, Japanese and
 // German, 1100 and 420 wide.
 const assert = require("node:assert/strict");
-const fs = require("node:fs/promises");
+const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
@@ -38,9 +38,36 @@ function serve(lang, saved, gateway) {
     if (url.pathname.startsWith("/api/")) return json({});
     const file = path.join(assets, url.pathname === "/" ? "index.html" : url.pathname);
     const contentType = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png" }[path.extname(file)];
-    await r.fulfill({ body: await fs.readFile(file), contentType });
+    // Read local fixture files without yielding before claiming the route.
+    // The page may have moved or closed by the time an async read returns.
+    await r.fulfill({ body: fs.readFileSync(file), contentType });
   };
 }
+
+test("static route starts fulfillment before the request can expire", async () => {
+  const route = serve("en", [], false);
+  const url = "http://magpie.test/app.css";
+  let expired = false, count = 0;
+  const request = () => ({ url: () => url });
+  const r = {
+    request,
+    fulfill: async () => {
+      if (expired || count) throw new Error("route.fulfill: Route is already handled!");
+      count++;
+    },
+  };
+  queueMicrotask(() => { expired = true; });
+  await assert.doesNotReject(() => route(r));
+  assert.equal(count, 1);
+
+  // A real duplicate call and a broken fixture asset must still fail.
+  expired = false;
+  await assert.rejects(() => route(r), /Route is already handled/);
+  await assert.rejects(() => route({
+    request: () => ({ url: () => "http://magpie.test/absent-from-assets.css" }),
+    fulfill: async () => assert.fail("missing file should not be fulfilled"),
+  }), { code: "ENOENT" });
+});
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
   for (const lang of ["en", "zh", "ja", "de"]) for (const width of [1100, 420]) {
