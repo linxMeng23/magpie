@@ -15,7 +15,9 @@ const { recordNavigationErrors } = require("./reader.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 
-function serve(lang, mode) {
+const discoveryError = "subscription accounts are off in magpie (Settings › Privacy, or `magpie accounts discovery on`)";
+
+function serve(lang, mode, signIn) {
   const settings = { lang, theme: "light", noAccountDiscovery: mode === "off", lanURLs: [], fx: { rate: 7.2, at: new Date().toISOString() } };
   const full = { ...settings, noAccountsEnv: mode === "env" };
   return async (route) => {
@@ -25,6 +27,8 @@ function serve(lang, mode) {
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings });
     if (url.pathname === "/api/settings") return json(full);
+    if (url.pathname === "/api/signin" && signIn) return route.fulfill({ status: 400, contentType: "text/plain", body: signIn.error });
+    if (url.pathname === "/api/settings/account-discovery" && signIn) { signIn.writes++; return json(full); }
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
     if (url.pathname === "/api/providers") return json({ providers: [{ id: "relay", name: "Relay", icon: "generic", host: "relay.example", chat: "https://relay.example/v1", models: [], agents: [], key: { set: true, masked: "sk-…1234" } }], presets: [], excluded: [] });
@@ -88,4 +92,37 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       });
     }
   }
+}
+
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": a discovery-off sign-in failure opens Privacy without writing it", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const page = await (await browser.newContext({ viewport: { width: 420, height: 760 }, reducedMotion: "reduce" })).newPage();
+    page.setDefaultTimeout(6000);
+    page.setDefaultNavigationTimeout(60000);
+    const record = { error: "Vendor sign-in unavailable", writes: 0 };
+    const errors = [];
+    recordNavigationErrors(page, engine, errors);
+    await page.route("**/*", serve("en", "off", record));
+    await page.goto("http://magpie.test/?view=providers");
+    await page.locator("#view-providers .row", { hasText: "Relay" }).first().waitFor();
+    await page.locator("#addProvider").click();
+    const failed = page.locator("#addSheet .signing.failed");
+    const go = failed.getByRole("button", { name: "Settings › Privacy", exact: true });
+    // Enter the real sign-in request at the point after the browser method
+    // was chosen. Both replies are synthetic, and no browser is opened.
+    await page.evaluate(() => startSignIn("codex", true, "device"));
+    await failed.getByText("Vendor sign-in unavailable", { exact: true }).waitFor();
+    assert.equal(await go.count(), 0, "an unrelated vendor error does not offer discovery settings");
+    record.error = discoveryError;
+    await failed.getByRole("button", { name: "Try again", exact: true }).click();
+    await failed.getByText(discoveryError, { exact: true }).waitFor();
+    await go.click();
+    await page.locator("#view-settings #discoveryList .row.flash").waitFor();
+    assert.equal(await page.locator("#view-settings #discoveryList .segs").evaluate((el) => el.querySelector('button[aria-pressed="true"]')?.textContent?.trim()), "Off");
+    assert.equal(record.writes, 0, "navigation never enables discovery");
+    assert.deepEqual(errors, []);
+  });
 }

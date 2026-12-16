@@ -321,6 +321,14 @@ function signTestLine(sub) {
 // there when late), then the typed proxy's form and what the Test found
 window.signProxyRow = function (sub, tt, acts = el("span", "acts"), late) {
   acts.append(signInProxyLink(sub), signTestBtn(sub));
+  // A refusal from magpie's discovery gate, not text from the vendor.
+  // Open the setting without changing it. This works on a late sheet too.
+  if (signing.state === "failed" && signing.error === "subscription accounts are off in magpie (Settings › Privacy, or `magpie accounts discovery on`)") {
+    const privacy = el("button", "link", t("Settings › Privacy"));
+    privacy.type = "button";
+    privacy.onclick = (e) => openSettingsAt(e, "privacy", "#discoveryList .row");
+    acts.append(privacy);
+  }
   if (late) return;
   tt.append(acts);
   if (signing.askProxy) tt.append(signInProxyForm(sub));
