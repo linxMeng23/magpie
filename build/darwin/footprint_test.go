@@ -12,10 +12,12 @@ import (
 
 // overlay runs footprint-overlay.sh into a test folder and returns its
 // -overlay flag.
-func overlay(t *testing.T) string {
+func overlay(t *testing.T, env []string) string {
 	t.Helper()
 	dir := t.TempDir()
-	out, err := exec.Command("sh", "footprint-overlay.sh", filepath.Join(dir, "ovl")).CombinedOutput()
+	cmd := exec.Command("sh", "footprint-overlay.sh", filepath.Join(dir, "ovl"))
+	cmd.Env = env
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("footprint-overlay.sh: %v\n%s", err, out)
 	}
@@ -81,8 +83,24 @@ func TestFreedHeapLeavesFootprint(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the runtime")
 	}
-	flag := overlay(t)
+	root, err := exec.Command("go", "env", "GOROOT").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go env GOROOT: %v\n%s", err, root)
+	}
+	binDir := filepath.Join(strings.TrimSpace(string(root)), "bin")
+	goBin := filepath.Join(binDir, "go")
+	if runtime.GOOS == "windows" {
+		goBin += ".exe"
+	}
 	dir := t.TempDir()
+	// An auto-downloaded Go lives in the caller's module cache, where
+	// overlays are forbidden. This stdlib-only build needs no modules.
+	env := append(os.Environ(),
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"GOTOOLCHAIN=local",
+		"GOMODCACHE="+filepath.Join(dir, "modcache"),
+	)
+	flag := overlay(t, env)
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(freed), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -90,11 +108,12 @@ func TestFreedHeapLeavesFootprint(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := filepath.Join(dir, "freed")
-	build := exec.Command("go", "build", flag, "-o", bin, ".")
+	build := exec.Command(goBin, "build", "-buildvcs=false", flag, "-o", bin, ".")
 	build.Dir = dir
+	build.Env = env
 	if runtime.GOOS != "darwin" {
 		// elsewhere the copy is only compiled, for the system it serves
-		build.Env = append(os.Environ(), "GOOS=darwin", "GOARCH=arm64", "CGO_ENABLED=0")
+		build.Env = append(build.Env, "GOOS=darwin", "GOARCH=arm64", "CGO_ENABLED=0")
 	}
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build %s: %v\n%s", flag, err, out)
