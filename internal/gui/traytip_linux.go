@@ -3,6 +3,7 @@
 package gui
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -124,41 +125,83 @@ func traySchemeLight() bool {
 	if err != nil {
 		return false
 	}
-	obj := conn.Object("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop")
-	var v dbus.Variant
-	if err := obj.Call("org.freedesktop.portal.Settings.Read", 0, "org.freedesktop.appearance", "color-scheme").Store(&v); err != nil {
-		return false
-	}
-	return portalLight(v)
+	light, _ := readTrayScheme(conn)
+	return light
 }
 
-// watchTrayScheme calls f with the new preference each time the desktop's
-// colour scheme changes (the portal's SettingChanged), on a connection of
-// its own so Wails' signals on the shared one aren't held up by it.
+func readTrayScheme(conn *dbus.Conn) (light, known bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), portalAsk)
+	defer cancel()
+	obj := conn.Object(portalDest, portalPath)
+	var v dbus.Variant
+	if err := obj.CallWithContext(ctx, "org.freedesktop.portal.Settings.Read", 0, portalAppearance, portalSchemeKey).Store(&v); err != nil {
+		return false, false
+	}
+	return portalLight(v), true
+}
+
+// watchTrayScheme follows the desktop's colour scheme on a connection of
+// its own, so Wails' signals on the shared one aren't held up by it.
 func watchTrayScheme(f func(light bool)) {
 	conn, err := dbus.ConnectSessionBus()
 	if err != nil {
 		return
 	}
+	defer conn.Close()
+	watchTraySchemeOn(conn, f)
+}
+
+func watchTraySchemeOn(conn *dbus.Conn, f func(light bool)) {
+	ch := make(chan *dbus.Signal, 8)
+	conn.Signal(ch)
+	defer conn.RemoveSignal(ch)
 	if err := conn.AddMatchSignal(
-		dbus.WithMatchObjectPath("/org/freedesktop/portal/desktop"),
+		dbus.WithMatchSender(portalDest),
+		dbus.WithMatchObjectPath(portalPath),
 		dbus.WithMatchInterface("org.freedesktop.portal.Settings"),
 		dbus.WithMatchMember("SettingChanged"),
 	); err != nil {
-		conn.Close()
 		return
 	}
-	ch := make(chan *dbus.Signal, 8)
-	conn.Signal(ch)
+	if err := conn.AddMatchSignal(
+		dbus.WithMatchSender("org.freedesktop.DBus"),
+		dbus.WithMatchObjectPath("/org/freedesktop/DBus"),
+		dbus.WithMatchInterface("org.freedesktop.DBus"),
+		dbus.WithMatchMember("NameOwnerChanged"),
+		dbus.WithMatchArg(0, portalDest),
+	); err != nil {
+		return
+	}
+	followTrayScheme(ch, func() (bool, bool) { return readTrayScheme(conn) }, f)
+}
+
+func followTrayScheme(ch <-chan *dbus.Signal, read func() (light, known bool), f func(bool)) {
+	refresh := func() {
+		if light, known := read(); known {
+			f(light)
+		}
+	}
+	// Read after subscribing: the portal can come up between the tray's
+	// first read and this watcher, without emitting SettingChanged.
+	refresh()
 	for s := range ch {
-		if len(s.Body) < 3 {
+		if len(s.Body) != 3 {
 			continue
 		}
-		ns, _ := s.Body[0].(string)
-		key, _ := s.Body[1].(string)
-		v, ok := s.Body[2].(dbus.Variant)
-		if ns == "org.freedesktop.appearance" && key == "color-scheme" && ok {
-			f(portalLight(v))
+		switch s.Name {
+		case "org.freedesktop.DBus.NameOwnerChanged":
+			name, _ := s.Body[0].(string)
+			owner, _ := s.Body[2].(string)
+			if name == portalDest && owner != "" {
+				refresh()
+			}
+		case "org.freedesktop.portal.Settings.SettingChanged":
+			ns, _ := s.Body[0].(string)
+			key, _ := s.Body[1].(string)
+			v, ok := s.Body[2].(dbus.Variant)
+			if ns == portalAppearance && key == portalSchemeKey && ok {
+				f(portalLight(v))
+			}
 		}
 	}
 }
