@@ -120,9 +120,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       p.setDefaultNavigationTimeout(60000);
       p.on("pageerror", (e) => errors.push(e.message));
       await p.route("**/*", serve(lang, theme, empty));
-      await p.goto("http://magpie.test/");
-      await p.locator('[data-view="usage"]').first().click();
-      await p.locator(":is(#usageTab .opt, .nav-s):visible").nth(1).click();
+      await p.goto("http://magpie.test/?view=usage&tab=requests");
       await p.locator("#ledStyle .opt").first().waitFor();
       await p.locator(empty ? "#ledChart .none" : "#ledChart svg").waitFor();
       return { p, errors };
@@ -162,10 +160,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
               await p.locator("#ledChart g.ln").first().waitFor();
               assert.equal(await p.evaluate(() => scrollY), y0, "the click scrolled the page");
 
-              // reloaded, lines are still picked and drawn
-              await p.reload();
-              await p.locator('[data-view="usage"]').first().click();
-              await p.locator(":is(#usageTab .opt, .nav-s):visible").nth(1).click();
+              // Return to the same Requests surface in this context. The
+              // app can fold that sidebar group on a second parent click.
+              await p.goto("http://magpie.test/?view=usage&tab=requests");
               await p.locator("#ledChart svg").waitFor();
               d = await drawn(p);
               assert.equal(d.on, "line", "lines kept across a reload");
