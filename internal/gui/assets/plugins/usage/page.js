@@ -1372,7 +1372,8 @@ function renderUsage() {
   const chart = $("#chart");
   chart.replaceChildren();
   const bars = el("div", "bars");
-  const peak = Math.max(1, ...u.series.map(usageTokens));
+  const highest = Math.max(0, ...u.series.map(usageTokens));
+  const peak = Math.max(1, highest);
   const labels = el("div", "labels");
   const n = u.series.length;
   const every = n <= 8 ? 1 : n <= 31 ? Math.ceil(n / 6) : Math.ceil(n / 5);
@@ -1391,7 +1392,7 @@ function renderUsage() {
     const last = i === n - 1 && (n - 1) % every >= every / 2;
     labels.append(el("span", "", i % every === 0 || last ? dayOf(p) : ""));
   });
-  chart.append(el("div", "peak", fmtN(peak)), bars, labels);
+  chart.append(el("div", "peak", usagePeakLabel(u.bucket, fmtN(highest))), bars, labels);
   fitChartLabels();
 
   const total = Math.max(1, usageTokens(u));
@@ -6015,6 +6016,11 @@ function sessSegs(opts, cur, choose) {
 // hundred days, as a calendar up to a year, week by week past that. It counts
 // tokens (output on top of input, as on the Overview), output tokens alone,
 // messages, sessions at work, cost or active time.
+// The bars' highest bucket is not the range total (#6517).
+function usagePeakLabel(bucket, n) {
+  return t(bucket === "week" ? "weekly peak {n}" : bucket === "hour" ? "hourly peak {n}" : "daily peak {n}", { n });
+}
+
 function renderSessChart(chart, st, used, ov, acts) {
   const perDay = ov.days, msgs = ov.messages;
   const first = sessDate(st.from), last = sessDate(st.to);
@@ -6090,7 +6096,9 @@ function renderSessChart(chart, st, used, ov, acts) {
     for (const x of days.slice(i, i + step)) for (const k of ["input", "output", "cache_read", "cache_write", "cost", "unpriced", "sessions", "messages", "active"]) b[k] += x[k];
     buckets.push(b);
   }
-  const peak = Math.max(metric === "cost" ? 0.001 : 1, ...buckets.map(value));
+  const highest = Math.max(0, ...buckets.map(value));
+  const peak = Math.max(metric === "cost" ? 0.001 : 1, highest);
+  const peakLabel = usagePeakLabel(shape, show(highest));
   const fill = (bar, b) => {
     const [top, low] = bar.children;
     if (metric === "tokens") {
@@ -6103,14 +6111,14 @@ function renderSessChart(chart, st, used, ov, acts) {
     bar.title = tip(b, step === 7 ? t("week of {label}", { label }) : label);
   };
   if (same) {
-    chart.querySelector(".sess-chart-head .peak").textContent = show(peak);
+    chart.querySelector(".sess-chart-head .peak").textContent = peakLabel;
     const bars = chart.querySelectorAll(".bars > .bar");
     buckets.forEach((b, i) => fill(bars[i], b));
     return;
   }
   chart.replaceChildren();
   chart.classList.remove("cal");
-  drawHead().append(el("span", "peak", show(peak)));
+  drawHead().append(el("span", "peak", peakLabel));
   const bars = el("div", "bars");
   const labels = el("div", "labels");
   const k = buckets.length;
