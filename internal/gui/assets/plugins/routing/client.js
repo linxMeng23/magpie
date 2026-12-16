@@ -8311,13 +8311,7 @@ function routingPage(part) {
     return o ? t(o[1]) : took(n * 1000);
   };
   const sinkable = (routing) => routing !== "rotate" && routing !== "weight" && routing !== "manual";
-  const AFF_HINT = {
-    "": "A conversation stays with the account or key that answered it while what the vendor cached of it is worth keeping — within a turn always, across turns while it's fresh.",
-    session: "A conversation stays with the account or key that answered it for the whole session, while it can answer.",
-    turn: "A conversation stays put within a turn, while the agent sends tool results back; when you speak again, routing decides afresh.",
-    off: "Every request is routed afresh, whoever answered its conversation before.",
-    strict: "A conversation stays with the account or key that answered it and never moves to another, even past its usage cap: when that one is rate limited or out of quota, the error goes to the agent. New conversations are routed as usual.",
-  };
+  const AFF_HINT = Object.fromEntries(STAYS.map(([key, , hint]) => [key, hint]));
   const GROUP_HINT = {
     "": "Quota first, over the members' accounts and keys together: of the subscriptions with quota to spare, the one whose allowance renews soonest goes first — the week decides, and an account with five hours and no week (Claude Enterprise) goes by its five hours, so ahead of every week renewing later, and one whose month its weeks can no longer use up before it renews by its week; one resting after a failure goes last.",
     order: "In order: the first model until it can't answer, then the next — each over its own accounts or keys as its provider routes them.",
