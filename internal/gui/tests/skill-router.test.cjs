@@ -23,7 +23,7 @@ const { strings } = require("./strings.cjs");
 // the sidebar's Skills star, as navicons.js draws it
 const SKILLS_STAR = require("node:fs").readFileSync(path.join(__dirname, "../assets/navicons.js"), "utf8").match(/\n    skills: "([^"]+)"/)[1];
 
-const assets = path.resolve(__dirname, "../assets");
+const assets = path.resolve(__dirname, process.env.MAGPIE_ASSETS || "../assets");
 const HOME = "/Users/mg";
 const fixture = (st) => ({
   dir: `${HOME}/.magpie/library`, backups: `${HOME}/.magpie/backups`, home: HOME,
@@ -38,7 +38,12 @@ const fixture = (st) => ({
   skills: st.empty ? [] : [
     { name: "pdf", description: "Read PDFs", kind: "folder", agents: ["claude", "pi"], ...(st.direct ? { router: "direct" } : {}) },
     { name: "deploy", description: "Ship it", kind: "folder", agents: ["claude"], manual: true },
-  ],
+    ...(st.filter ? [
+      { name: "reserve", description: "Keep for later", kind: "folder", agents: [] },
+      { name: "here-off", description: "Off on this computer", kind: "folder", agents: ["claude"], offHere: true },
+      { name: "shared-read", description: "Native reader", kind: "folder", agents: [], always: ["pi"] },
+    ] : []),
+  ].map((skill) => st.assigned?.[skill.name] ? { ...skill, agents: st.assigned[skill.name] } : skill),
 });
 
 let I18N;
@@ -59,6 +64,12 @@ function server(lang, st) {
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
     if (url.pathname === "/api/library") return json(fixture(st));
+    if (url.pathname === "/api/library/skills/agents") {
+      const body = req.postDataJSON();
+      st.sent.push(["agents", body]);
+      (st.assigned ||= {})[body.name] = body.agents;
+      return json({ ...fixture(st), result: { changed: body.agents } });
+    }
     if (url.pathname === "/api/library/skills/router") {
       const body = req.postDataJSON();
       st.sent.push(["router", body]);
@@ -335,5 +346,53 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await ctx.close();
       });
     }
+  });
+}
+
+for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
+  test(engine + ": Skills filter narrows by effective state and router details do not crowd the list", async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const ctx = await browser.newContext({ viewport: { width: 420, height: 800 }, reducedMotion: "reduce", locale: "en-US" });
+    t.after(() => ctx.close());
+    await ctx.addInitScript(() => localStorage.setItem("magpie.libTab", "skills"));
+    const page = await ctx.newPage(), errors = [];
+    const st = { web: true, on: true, sent: [], filter: true };
+    page.setDefaultTimeout(5000);
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.route("**/*", server("en", st));
+    await page.goto("http://magpie.test/");
+    await page.locator('button[data-view="library"]').click();
+    const view = page.locator("#view-library");
+    const why = view.locator('.lib-hub-why[data-why="shared"]');
+    await why.waitFor({ state: "attached" });
+    assert.equal(await why.isVisible(), false, "router compatibility details start folded");
+    const details = view.locator(".lib-router-details summary");
+    await details.click();
+    assert.equal(await why.isVisible(), true, "the explanation is still reachable");
+    await details.click();
+    assert.equal(await why.isVisible(), false);
+
+    const state = view.getByRole("button", { name: /^Status:/ });
+    const names = async () => (await view.locator(".lib-groups .lib-skill .name").evaluateAll((rows) =>
+      rows.map((x) => x.firstChild.textContent))).sort();
+    const choose = async (s) => {
+      await state.click();
+      await page.getByRole("menuitemradio", { name: s, exact: true }).click();
+    };
+    await choose("Off");
+    assert.deepEqual(await names(), ["here-off", "reserve"]);
+    await choose("On");
+    assert.deepEqual(await names(), ["deploy", "pdf", "shared-read"], "a native reader counts as on");
+    await choose("All");
+    assert.deepEqual(await names(), ["deploy", "here-off", "pdf", "reserve", "shared-read"]);
+    assert.deepEqual(st.sent, []);
+    await choose("Off");
+    const reserved = view.locator(".lib-skill").filter({ hasText: "reserve" });
+    await reserved.locator(".lib-ag[data-agent=claude]").click();
+    await reserved.waitFor({ state: "detached" });
+    assert.deepEqual(await names(), ["here-off"]);
+    assert.deepEqual(st.sent, [["agents", { name: "reserve", agents: ["claude"] }]]);
+    assert.deepEqual(errors, []);
   });
 }

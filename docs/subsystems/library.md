@@ -138,6 +138,12 @@ skill's original relative path (`skillPickerList`, `library-pick-scroll.test.cjs
 
 ## Constraints and failure behavior
 
+In the Skills list's Status filter, On means at least one shown agent
+receives or already reads the skill. Missing skills and skills marked off
+here count as Off. The filter combines with text, bundle and agent picks
+and never changes assignments. The skill router's compatibility notes
+are folded under Details.
+
 - Project sync removes complete Magpie blocks in `.gitignore` and
   `info/exclude`, keeping user lines and their original line endings.
   Files with no matching block are left untouched unless sync needs to

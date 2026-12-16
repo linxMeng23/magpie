@@ -920,6 +920,10 @@ input.lib-setname:focus { border-color: var(--accent); box-shadow: 0 0 0 3px col
    hold it there */
 #view-library .row-head.lib-skillshead, #view-library .row-head.lib-serverhead { flex-wrap: wrap; gap: 6px 8px; padding-block: 1px; }
 #view-library .row-head.lib-skillshead { margin-top: 12px; }
+.lib-router-details { margin: 0 4px 8px; color: var(--muted); font-size: 12px; }
+.lib-router-details summary { cursor: pointer; }
+.lib-router-details .lib-hub-why:last-child { margin-bottom: 0; }
+
 /* narrow web toolbar: match .segs and .sess-pick's 32px height (with a 44px
    hit target via ::before, leaving .lib-select[data-alt]::after intact),
    and keep Select + ⋯ paired at the trailing edge so ⋯ never wraps alone */
