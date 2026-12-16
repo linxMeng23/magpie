@@ -1920,6 +1920,12 @@ security model, the bridge and the reads are in
 [`plugin-page.test.cjs`](../../internal/gui/tests/plugin-page.test.cjs)
 covers it in both engines, every language and a narrow window.
 
+At startup a requested or last-kept plugin page waits for the first
+registered page list, even if Providers is shown while the list loads
+(#4607). It opens only if the list contains it and the window has not
+navigated again. A page hidden from the sidebar does not reopen just
+because it was last kept; a missing page stays on the fallback.
+
 ### Shared UI rules
 
 - Windows desktop windows and tray panels keep the modal's dimming veil without backdrop blur or saturation: full-window filtering can stall WebView2 while a provider test or sign-in dialog is open. The existing `win` marker from [`layout.js`](../../internal/gui/assets/layout.js) scopes the rule in [`app.css`](../../internal/gui/assets/app.css) to the desktop app; browser pages and other platforms keep their existing effect. `modal-backdrop.test.cjs` checks the computed filter and veil in both engines and modes.
