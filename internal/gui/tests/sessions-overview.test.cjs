@@ -303,6 +303,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.locator("#sessRange .opt").nth(1).click();
         await page.waitForFunction(() => document.querySelectorAll("#sessChart .bars .bar").length === 7);
         assert.equal(await page.locator("#sessChart .sess-cal").count(), 0);
+        const peak = page.locator("#sessChart .sess-chart-head .peak");
+        assert.equal(await peak.innerText(), lang === "en" ? "daily peak 322K" : "单日最高 322K");
+        await page.locator("#sessChart .segs .opt").nth(2).click();
+        assert.equal(await peak.innerText(), lang === "en" ? "daily peak 30" : "单日最高 30");
+        await page.locator("#sessChart .segs .opt").nth(0).click();
         await page.locator("#sessRange .opt").nth(3).click();
         await page.waitForFunction(() => document.querySelectorAll("#sessChart .bars .bar").length === 90);
         await page.locator("#sessRange .opt").nth(4).click();

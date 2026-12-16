@@ -117,7 +117,7 @@ async function rest(p, western, what) {
   // the hit rate is of the whole prompt, what was written to the cache in
   // it too: 2B read of 1B + 2B + 30M written, not of 1B + 2B (67%)
   assert(tiles.some((x) => /(hit rate|命中率) 66\.01%/.test(x)), `${what}: the Overview's hit rate in ${JSON.stringify(tiles)}`);
-  assert.equal((await p.locator("#chart .peak").textContent()).trim(), western ? "1.46B" : "14.6 亿", what + ": the Overview chart's peak");
+  assert.equal((await p.locator("#chart .peak").textContent()).trim(), western ? (what.startsWith("en") ? "hourly peak 1.46B" : "单小时最高 1.46B") : "单小时最高 14.6 亿", what + ": the Overview chart's peak hour, not its total");
 
   await p.locator(":is(#usageTab .opt, .nav-s):visible").nth(1).click();
   await p.locator("#ledChart svg").waitFor();
