@@ -15,7 +15,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
-const { openPart } = require("./reader.cjs");
+const { openPart, reach } = require("./reader.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const LA = "America/Los_Angeles";
@@ -119,7 +119,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) {
       await t.test(lang, async () => {
         const errors = [], saved = [];
-        const context = await browser.newContext({ viewport: { width: 900, height: 600 }, reducedMotion: "reduce", timezoneId: "Asia/Tokyo" });
+        // The browser's regional locale is a fixture too; the app locale is still lang.
+        const context = await browser.newContext({ locale: "en-US", viewport: { width: 900, height: 600 }, reducedMotion: "reduce", timezoneId: "Asia/Tokyo" });
         const page = await context.newPage();
         page.setDefaultTimeout(5000);
         page.setDefaultNavigationTimeout(60000);
@@ -146,6 +147,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(label, { en: "Time zone", zh: "时区", "zh-TW": "時區", ja: "タイムゾーン", de: "Zeitzone" }[lang]);
         assert.equal(await pick.getAttribute("aria-label"), label);
 
+        // Bring the opener into view as a reader does. The app puts back
+        // Playwright's automatic scroll, leaving its anchored menu offscreen.
+        await reach(page, pick);
         await pick.click();
         const menu = page.locator(".sess-menu");
         await menu.waitFor();
@@ -153,9 +157,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await menu.locator(".sc-q").fill("Los_Angeles");
         const item = menu.locator(`.pm-item[title="${LA}"]`);
         assert.match((await item.locator(".pm-note").textContent()).trim(), /^UTC-0[78]:00$/);
-        const reloaded = page.waitForEvent("load");
-        await item.click();
-        await reloaded;
+        await Promise.all([page.waitForEvent("load"), item.click()]);
         assert.equal(saved.at(-1).timeZone, LA, "the pick is saved");
 
         // loaded again where it was, in Settings › Usage: boot.js names the
@@ -168,11 +170,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal((await pick.textContent()).trim(), LA);
 
         // System again: saved as none, and the browser's zone is back
+        await reach(page, pick);
         await pick.click();
         await menu.waitFor();
-        const back = page.waitForEvent("load");
-        await menu.locator(".pm-item").first().click();
-        await back;
+        await Promise.all([page.waitForEvent("load"), menu.locator(".pm-item").first().click()]);
         assert.equal(saved.at(-1).timeZone, "");
         await pick.waitFor({ state: "attached" });
         assert.equal(await page.evaluate(() => "timeZone" in window.bootPrefs), false);
