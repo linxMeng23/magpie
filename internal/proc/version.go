@@ -82,7 +82,12 @@ var runVersion = func(bin string) (string, error) {
 
 // npmVersion is the version of the npm package the file at real is in
 // (…/node_modules/@openai/codex/bin/codex.js is in @openai/codex), "" when
-// it is in none.
+// it is in none. A binary bundled in a platform package under its
+// wrapper's own node_modules (Codex's @openai/codex-win32-x64, whose
+// package.json is named @openai/codex at 0.177.0-win32-x64) reads as the
+// wrapper's release instead: the platform suffix is no prerelease, and
+// comparing it with npm's latest offered an update to the version
+// already installed (#9792).
 func npmVersion(real string) string {
 	for d := filepath.Dir(real); ; d = filepath.Dir(d) {
 		up := filepath.Dir(d)
@@ -91,15 +96,65 @@ func npmVersion(real string) string {
 		}
 		if filepath.Base(up) == "node_modules" || strings.HasPrefix(filepath.Base(up), "@") && filepath.Base(filepath.Dir(up)) == "node_modules" {
 			var p struct {
+				Name    string `json:"name"`
 				Version string `json:"version"`
 			}
 			b, err := os.ReadFile(filepath.Join(d, "package.json"))
 			if err != nil || json.Unmarshal(b, &p) != nil {
 				return ""
 			}
+			if v := wrapperVersion(d, p.Name, p.Version); v != "" {
+				return v
+			}
 			return p.Version
 		}
 	}
+}
+
+// wrapperVersion is the release of the package whose node_modules holds
+// the platform package at dir, "" when dir is no such bundled package.
+// The wrapper earns it only by declaring the platform package as an npm
+// alias of itself at the platform package's own version
+// ("@openai/codex-win32-x64": "npm:@openai/codex@0.177.0-win32-x64"), so
+// a genuine prerelease keeps the wrapper's prerelease version and an
+// unrecognized layout keeps the nearest package's. A wrapper manifest
+// that is missing, unreadable or implausibly large says nothing.
+func wrapperVersion(dir, name, version string) string {
+	inner := filepath.Dir(dir) // @scope, or node_modules itself
+	platform := filepath.Base(dir)
+	if strings.HasPrefix(filepath.Base(inner), "@") {
+		platform = filepath.Base(inner) + "/" + platform
+		inner = filepath.Dir(inner)
+	}
+	if filepath.Base(inner) != "node_modules" {
+		return ""
+	}
+	wrapper := filepath.Dir(inner)
+	up := filepath.Dir(wrapper)
+	if filepath.Base(up) != "node_modules" &&
+		!(strings.HasPrefix(filepath.Base(up), "@") && filepath.Base(filepath.Dir(up)) == "node_modules") {
+		return ""
+	}
+	manifest := filepath.Join(wrapper, "package.json")
+	st, err := os.Stat(manifest)
+	if err != nil || st.Size() > 1<<20 {
+		return ""
+	}
+	var w struct {
+		Name                 string            `json:"name"`
+		Version              string            `json:"version"`
+		Dependencies         map[string]string `json:"dependencies"`
+		OptionalDependencies map[string]string `json:"optionalDependencies"`
+	}
+	b, err := os.ReadFile(manifest)
+	if err != nil || json.Unmarshal(b, &w) != nil || w.Name == "" || w.Name != name || w.Version == "" {
+		return ""
+	}
+	alias := "npm:" + w.Name + "@" + version
+	if w.Dependencies[platform] != alias && w.OptionalDependencies[platform] != alias {
+		return ""
+	}
+	return w.Version
 }
 
 // shimVersion is the version of the npm package a shim at real starts, ""

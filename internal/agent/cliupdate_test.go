@@ -847,3 +847,37 @@ func TestHowInstalledBunWindowsShim(t *testing.T) {
 		}
 	}
 }
+
+// An npm Codex whose binary sits in the bundled platform package reads
+// as the wrapper's release, so the Agents page offers no update to the
+// version already installed, and still offers a real one (#9792).
+func TestCodexNpmWrapperUpdate(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks; the layout is the Windows npm one, read the same")
+	}
+	tmp, _ := filepath.EvalSymlinks(t.TempDir())
+	prefix := filepath.Join(tmp, "npm")
+	wrapper := filepath.Join(prefix, "lib", "node_modules", "@openai", "codex")
+	platform := filepath.Join(wrapper, "node_modules", "@openai", "codex-win32-x64")
+	exe := file(t, filepath.Join(platform, "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe"), "MZ")
+	file(t, filepath.Join(platform, "package.json"), `{"name":"@openai/codex","version":"0.177.0-win32-x64"}`)
+	file(t, filepath.Join(wrapper, "package.json"), `{"name":"@openai/codex","version":"0.177.0","optionalDependencies":{"@openai/codex-win32-x64":"npm:@openai/codex@0.177.0-win32-x64"}}`)
+	file(t, filepath.Join(prefix, "bin", "npm"), "#!/bin/sh\n")
+	link(t, exe, filepath.Join(prefix, "bin", "codex"))
+	t.Setenv("PATH", filepath.Join(prefix, "bin"))
+	t.Setenv("HOME", tmp)
+	versions, latests = memo{}, memo{}
+	t.Cleanup(func() { versions, latests = memo{}, memo{} })
+	a := &Agent{ID: "codex", Name: "Codex", Bin: "codex"}
+	for _, c := range []struct {
+		latest string
+		update bool
+	}{{"0.177.0", false}, {"0.178.0", true}} {
+		latests = memo{}
+		latests.get("npm:@openai/codex", "", 1<<40, 1<<40, func() (string, error) { return c.latest, nil })
+		got, ok := a.CLI()
+		if !ok || got.Version != "0.177.0" || got.Latest != c.latest || got.Update != c.update {
+			t.Errorf("latest %s: %+v (ok %v), want installed 0.177.0, update %v", c.latest, got, ok, c.update)
+		}
+	}
+}
