@@ -24,6 +24,10 @@ export const Optco = async (input) => ({
       // an empty one and a language name over 16 are left out
       // placement "top": drawn under the accounts (#5269)
       { key: "beta", label: "Beta models", placement: "top", confirm: "Beta models may be withdrawn.", labels: { zh: " 测试版模型 ", "zh-TW": "", ja: 5, "a-language-name-too-long": "x", de: "Beta-Modelle" }, confirms: { zh: "测试版模型可能会下线。" } },
+      // a camelCase key (#10448) and one differing from beta only by case:
+      // keys are map keys, read as written, so both are kept
+      { key: "desktopPhotons", label: "Desktop photons", default: true },
+      { key: "Beta", label: "Beta, capitalised" },
       { key: "beta", label: "the same key again" }, // dropped
       { key: "Bad Key", label: "not a key" }, // dropped
       { key: "nolabel" }, // dropped
