@@ -49,8 +49,10 @@ import (
 //     information (TJHHHH on Discord). A runtime's or a script's call is
 //     the app that started it; one from a terminal or a browser is none.
 //     For a library's User-Agent ("node", "python-httpx", the OpenAI
-//     SDK's) too, which says nothing of the app, unless the user named
-//     the library in a setting or a routing rule (userNames), which would
+//     SDK's) too, which says nothing of the app: the app and the library
+//     after it ("Orca-Agents-curl", processAppOver), so the call cannot
+//     be read as an agent of the app's name, unless the user named the
+//     library in a setting or a routing rule (userNames), which would
 //     stop matching.
 //
 // "" when none says anything: the request keeps as. A name that

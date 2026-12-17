@@ -1,6 +1,9 @@
 package gateway
 
 import (
+	"context"
+	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,7 +12,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/clientapp"
+	"github.com/yetone/magpie/internal/usage"
 )
 
 // installed is curl installed as the app "Local Notes" the way this
@@ -82,10 +87,49 @@ func TestInstalledAppNamesItsCalls(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(out)) != "200" {
 		t.Fatalf("%s: %v %s", exe, err, out)
 	}
-	if got := agents(0); !slices.Equal(got, []string{"Local-Notes"}) {
-		t.Fatalf("recorded as %q, want [Local-Notes]", got)
+	if got := agents(0); !slices.Equal(got, []string{"Local-Notes-python-httpx"}) {
+		t.Fatalf("recorded as %q, want [Local-Notes-python-httpx]", got)
 	}
 	if got := clientapp.Found()["Local-Notes"]; got.Name != "Local Notes" {
 		t.Errorf("kept as %v, want the name Local Notes", got)
+	}
+}
+
+// A library's call whose key's name clientWord refuses is named after the
+// app that holds the connection and the library ("Orca-Agents-curl"), so
+// an unattributed script's calls cannot be read as an agent of the app's
+// name (yetone/magpie#10315: the reporter's two keys, "baocut" whose name
+// won, and "cursor", whose name reads as an agent magpie knows and was
+// dropped). What the app names alone stays the answer with no library in
+// the User-Agent.
+func TestLibraryCallCarriesTheAppAndTheLibrary(t *testing.T) {
+	fresh(t)
+	wasConn := appOfConn
+	appOfConn = func(netip.AddrPort, netip.AddrPort) string { return "Orca-Agents" }
+	t.Cleanup(func() { appOfConn = wasConn })
+	wasAgents := usage.PluginAgents
+	usage.PluginAgents = func() []usage.Known { return []usage.Known{{ID: "cursor", Names: []string{"cursor"}}} }
+	t.Cleanup(func() { usage.PluginAgents = wasAgents })
+
+	key := func(name string) access.Identity { return access.Identity{KeyID: "k1", KeyName: name} }
+	for _, c := range []struct {
+		name, ua string
+		who      access.Identity
+		want     string
+	}{
+		{name: "a key named as an agent, a library's User-Agent", ua: "curl/8.7.1", who: key("cursor"), want: "Orca-Agents-curl"},
+		{name: "the same key, no User-Agent", who: key("cursor"), want: "Orca-Agents"},
+		{name: "a key of its own, a library's User-Agent", ua: "curl/8.7.1", who: key("baocut"), want: "baocut"},
+	} {
+		r := httptest.NewRequest("POST", "http://127.0.0.1:3425/v1/chat/completions", nil)
+		r.RemoteAddr = "127.0.0.1:50000"
+		if c.ua != "" {
+			r.Header.Set("User-Agent", c.ua)
+		}
+		ctx := context.WithValue(r.Context(), connCallerKey{}, &connCaller{})
+		r = r.WithContext(access.WithIdentity(ctx, c.who))
+		if got := agentOf(r); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }

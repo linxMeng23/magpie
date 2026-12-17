@@ -851,8 +851,11 @@ connection, `unnamedClient` in
 `other`). The SDKs' `X-Stainless-*` headers name no app and aren't read.
 That last one (`processApp` in
 [`client_process.go`](../../internal/gateway/client_process.go)) also
-names a library's User-Agent (`python-httpx`, `node`) unless the user
-named that library in a setting or a routing rule (`userNames`): the
+names a library's User-Agent (`python-httpx`, `node`), as the app and the
+library after it (`processAppOver`: `Orca-Agents-curl`, so an
+unattributed script's call cannot be read as an agent of the app's name),
+unless the user named that library in a setting or a routing rule
+(`userNames`): the
 server's `ConnContext` (`callerConn`) marks a loopback connection, and
 its first request that needs a name finds the process that dialled it
 (`proc.ConnOwner`: libproc on macOS, `lsof` without cgo, `/proc` on
@@ -864,7 +867,8 @@ shortcut that points at it on Windows, else its version information. The
 answer is kept for the connection and the process; a failed lookup names
 nothing, so the caller stays what the headers made it (TJHHHH on
 Discord; `TestProcessNamesALocalCaller`, `TestInstalledAppNamesItsCalls`,
-`TestProcessLeavesWhatItCantName`). Only calls made after this are named
+`TestProcessLeavesWhatItCantName`, `TestLibraryCallCarriesTheAppAndTheLibrary`).
+Only calls made after this are named
 so; the ledger isn't rewritten.
 Such a client, and `other` itself (every caller magpie couldn't tell
 apart), is drawn by the name and icon the user gave it
