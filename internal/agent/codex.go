@@ -413,7 +413,9 @@ func codexIn(at place) *Agent {
 	asProvider := func() bool { return get("model_provider") == magpieID }
 	viaBase := func() bool {
 		u := get("openai_base_url")
-		return isCodexGatewayOn(u, at.host()) || strings.TrimSuffix(u, "/") == at.codexURL()
+		// sameAddress, not equality: one written with an older local key
+		// in its path is still this gateway (#10460)
+		return isCodexGatewayOn(u, at.host()) || sameAddress(u, at.codexURL())
 	}
 	routed := func() bool { return asProvider() || viaBase() }
 	// joined: connected by Join, on a model of Codex's own (its last pick)
@@ -2527,7 +2529,7 @@ func codexIn(at place) *Agent {
 					return "magpie's model list for Codex (" + catalogPath + ") is gone"
 				}
 			case viaBase():
-				if u := get("openai_base_url"); strings.TrimSuffix(u, "/") != at.codexURL() {
+				if u := get("openai_base_url"); !sameAddress(u, at.codexURL()) {
 					return "Codex's openai_base_url is " + gateway.HideLocalKey(u) + ", not magpie's gateway at " + gateway.HideLocalKey(at.codexURL())
 				}
 				// the base URL alone gives the CLI magpie's models; the
@@ -3211,17 +3213,29 @@ func codexAtGateway(u string) bool {
 // while magpie is Codex's provider), else gateway.URL(). It is http or
 // https, on any port or the scheme's own, and may have a path before
 // magpie's: a company's reverse proxy at https://ai.corp.example/magpie,
-// or one on this machine at http://127.0.0.1:8788/<route> (#1985).
+// or one on this machine at http://127.0.0.1:8788/<route> (#1985). With
+// TLS on, this gateway itself over https on loopback is kept too
+// (https://localhost:<port>, #10460): connecting Codex wrote plain
+// http://127.0.0.1 over the address the user had set, every time.
 func codexKeptGateway(path string) string {
 	kept := func(u, suffix string) string {
 		base, ok := strings.CutSuffix(strings.TrimSuffix(strings.TrimSpace(u), "/"), suffix)
-		if !ok || !onAnotherMachine(base) && !loopbackWithPath(base) {
+		if !ok {
 			return ""
 		}
-		if p, err := url.Parse(base); err != nil || p.User != nil || p.RawQuery != "" || p.Fragment != "" {
+		p, err := url.Parse(base)
+		if err != nil || p.User != nil || p.RawQuery != "" || p.Fragment != "" {
 			return ""
 		}
-		return base
+		if onAnotherMachine(base) || loopbackWithPath(base) {
+			return base
+		}
+		if codexLocalHTTPS(p) {
+			// the origin alone: an older local key in the path is
+			// magpie's own, and codexURL writes the current one once
+			return p.Scheme + "://" + p.Host
+		}
+		return ""
 	}
 	base, _ := edit.GetTOMLTop(path, "openai_base_url")
 	var table string
@@ -3233,6 +3247,40 @@ func codexKeptGateway(path string) string {
 		return table
 	}
 	return cmp.Or(kept(base, gateway.CodexPath), table, gateway.URL())
+}
+
+// codexLocalHTTPS says p, a base cut from Codex's config, is this
+// gateway itself over https on this machine's loopback: TLS on, a
+// loopback host on the gateway's own port, and no path but an older
+// local key's segment. Anything else on loopback — plain http, another
+// port, TLS off — is not kept, and gateway.URL() stands as before; a
+// gateway pinned beyond loopback (MAGPIE_ADDR) isn't reached at
+// localhost either.
+func codexLocalHTTPS(p *url.URL) bool {
+	if p.Scheme != "https" || p.Host == "" || p.RawPath != "" || !gateway.TLSOn() {
+		return false
+	}
+	if seg := strings.Trim(p.Path, "/"); seg != "" && !gateway.LocalKeySegment(seg) {
+		return false
+	}
+	port := p.Port()
+	if port == "" {
+		port = "443"
+	}
+	if port != gateway.Port() || !codexLoopbackHost(p.Hostname()) {
+		return false
+	}
+	gw, err := url.Parse(gateway.URL())
+	return err == nil && codexLoopbackHost(gw.Hostname())
+}
+
+// codexLoopbackHost says h is this machine's loopback by name or address.
+func codexLoopbackHost(h string) bool {
+	if strings.EqualFold(strings.TrimSuffix(h, "."), "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
 }
 
 // codexWSLStale says u, the openai_base_url of Codex in a distro, is
