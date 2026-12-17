@@ -90,8 +90,12 @@ func lookUpConn(client, server netip.AddrPort) string {
 var appOfPid = clientapp.Of
 
 // processAppOver is processApp for a call whose User-Agent is a
-// library's (as): the app, unless the user named the library
-// (userNames), asked once a connection and only once an app is found.
+// library's (as): the app and the library ("Orca-Agents-curl"), unless
+// the user named the library (userNames), asked once a connection and
+// only once an app is found. The library is part of the name so a call
+// nobody named reads as its app's script, never as an agent of that
+// name: no agent is called Orca-Agents, and such a row has no session,
+// system prompt or tools to score (yetone/magpie#10315).
 func processAppOver(r *http.Request, as string) string {
 	n := processApp(r)
 	if n == "" {
@@ -111,7 +115,7 @@ func processAppOver(r *http.Request, as string) string {
 	if named {
 		return ""
 	}
-	return n
+	return clientWord(n + " " + as)
 }
 
 // userNames says the user named client (a library's id, "python-httpx")

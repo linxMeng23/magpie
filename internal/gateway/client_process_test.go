@@ -116,8 +116,8 @@ func TestProcessNamesALocalCaller(t *testing.T) {
 
 	pid := curl(t, url, 2) // curl's own User-Agent: a library's
 	app := fmt.Sprintf("App-%d", pid)
-	if got := agents(0); !slices.Equal(got, []string{app, app}) {
-		t.Fatalf("recorded as %q, want %q twice", got, app)
+	if got := agents(0); !slices.Equal(got, []string{app + "-curl", app + "-curl"}) {
+		t.Fatalf("recorded as %q, want %q twice", got, app+"-curl")
 	}
 	if got := looked(); !slices.Equal(got, []int{pid}) {
 		t.Errorf("looked up %v for two requests on one connection, want [%d] once", got, pid)
