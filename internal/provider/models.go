@@ -1461,8 +1461,9 @@ func (p Provider) planOnly() ([]catalog.Model, bool) {
 
 // listRegion reports whether the provider sits at one of its preset's
 // regions that serves a model list although the preset as a whole has
-// none (Region.Lists): Qianfan's pay as you go at the v2 root answers
-// /v2/models, while the plans' /tokenplan/ endpoints answer nothing.
+// none (Region.Lists): Qianfan's personal plan answers
+// /v2/tokenplan/personal/models and its pay as you go /v2/models, while
+// the enterprise plan's list asks for a team key (#10421).
 func (p Provider) listRegion(pr *PresetDef) bool {
 	for _, r := range pr.Regions {
 		if r.Lists && p.atRegion(r) {

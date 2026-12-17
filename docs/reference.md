@@ -1286,9 +1286,10 @@ are available as `baidu-qianfan`: a personal (个人版) and an enterprise (企�
 plan and pay as you go, each with its own Chat Completions, Responses and
 Anthropic Messages endpoints, and a key that works only on its own plan. Add
 it with `magpie provider add baidu-qianfan <api-key>` — the id it carried its
-first day, `qianfan-token-plan`, is taken too. The plans serve no model list,
-so the preset carries their documented models; pay as you go serves its own
-at `/v2/models`.
+first day, `qianfan-token-plan`, is taken too. The personal plan serves its
+model list at `/v2/tokenplan/personal/models` and pay as you go its own at
+`/v2/models`; the enterprise plan's list asks for a team key, so the preset
+carries its documented models.
 
 Alibaba's Token Plan is sold in two places, each with its own `sk-sp-` key
 that only its own host takes: on the Qwen AI platform as `qwen-token-plan`

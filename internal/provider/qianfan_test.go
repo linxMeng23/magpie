@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,18 +17,19 @@ func TestQianfanTokenPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the plan's own endpoints, one base per protocol family; the plans
-	// serve no model list, so the preset's models are the picker's list
+	// the plan's own endpoints, one base per protocol family; the personal
+	// plan serves its model list, the enterprise plan keeps the preset's
 	if p.Chat != "https://qianfan.baidubce.com/v2/tokenplan/personal" || p.Responses != p.Chat ||
 		p.Anthropic != "https://qianfan.baidubce.com/anthropic/tokenplan/personal" {
 		t.Fatalf("endpoints: %q %q %q", p.Chat, p.Responses, p.Anthropic)
 	}
 	// the personal and the enterprise plan and pay as you go, each plan's
-	// bases under its own path; pay as you go at the v2 root serves its
-	// model list, and its keys are made on the IAM page
+	// bases under its own path; the personal plan and pay as you go at the
+	// v2 root serve their model lists, and pay as you go's keys are made on
+	// the IAM page
 	for _, r := range Preset("baidu-qianfan").Regions {
 		var chat, anthropic string
-		lists := r.ID == "api"
+		lists := r.ID == "api" || r.ID == "personal"
 		switch r.ID {
 		case "personal":
 			chat, anthropic = "https://qianfan.baidubce.com/v2/tokenplan/personal", "https://qianfan.baidubce.com/anthropic/tokenplan/personal"
@@ -51,6 +53,11 @@ func TestQianfanTokenPlan(t *testing.T) {
 	for _, id := range Preset("baidu-qianfan").Models {
 		if id != strings.ToLower(id) {
 			t.Fatalf("model ids are lowercase on the plan: %q", id)
+		}
+	}
+	for _, id := range []string{"glm-5.4", "deepseek-v4.1-flash-1017", "ernie-5.5-flash-preview", "ernie-light-dt-1.0"} {
+		if !slices.Contains(Preset("baidu-qianfan").Models, id) {
+			t.Fatalf("the preset is missing %s", id)
 		}
 	}
 	// the plan's models, qianfan-code-latest following the console's pick first
@@ -90,20 +97,24 @@ func TestQianfanTokenPlan(t *testing.T) {
 	}
 }
 
-// The plans answer no /models of their own, so a provider at their
-// endpoints gets the preset's models with no request and no error, while
-// pay as you go at the v2 root is asked and its list kept whole.
-func TestQianfanPlansListNothing(t *testing.T) {
+// The personal plan serves its own model list at /models; the enterprise
+// plan's asks for a team key, so a provider at its endpoints gets the
+// preset's models with no request and no error. Pay as you go at the v2
+// root is asked too, and its list kept whole.
+func TestQianfanPlanLists(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	var asked int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&asked, 1)
-		if r.URL.Path == "/v2/models" {
+		switch r.URL.Path {
+		case "/v2/tokenplan/personal/models":
+			w.Write([]byte(`{"object":"list","data":[{"id":"glm-5.1"},{"id":"glm-5.4"},{"id":"deepseek-v4.1-flash-1017"},{"id":"ernie-5.5-flash-preview"},{"id":"ernie-light-dt-1.0"}]}`))
+		case "/v2/models":
 			w.Write([]byte(`{"object":"list","data":[{"id":"ernie-x1.1"},{"id":"glm-5.3"},{"id":"kimi-k2.6"}]}`))
-			return
+		default:
+			w.WriteHeader(http.StatusNotFound)
 		}
-		w.WriteHeader(http.StatusNotFound)
 	}))
 	t.Cleanup(srv.Close)
 	base, err := FromPreset("baidu-qianfan")
@@ -112,21 +123,33 @@ func TestQianfanPlansListNothing(t *testing.T) {
 	}
 	base.Key = "bce-v3/x"
 
-	plan := base
-	plan.Chat, plan.Responses = srv.URL+"/v2/tokenplan/personal", srv.URL+"/v2/tokenplan/personal"
-	plan.Anthropic = srv.URL + "/anthropic/tokenplan/personal"
-	ms, err := plan.Fetch(context.Background())
+	personal := base
+	personal.Chat, personal.Responses = srv.URL+"/v2/tokenplan/personal", srv.URL+"/v2/tokenplan/personal"
+	personal.Anthropic = srv.URL + "/anthropic/tokenplan/personal"
+	ms, err := personal.Fetch(context.Background())
 	if err != nil {
-		t.Fatalf("plan fetch: %v", err)
+		t.Fatalf("personal fetch: %v", err)
 	}
-	if len(ms) != len(Preset("baidu-qianfan").Models) || asked != 0 {
-		t.Fatalf("plan: %d models, %d requests", len(ms), asked)
+	if len(ms) != 5 || !slices.ContainsFunc(ms, func(m catalog.Model) bool { return m.ID == "glm-5.4" }) || atomic.LoadInt32(&asked) == 0 {
+		t.Fatalf("personal: %d models, %d requests", len(ms), asked)
+	}
+
+	team := base
+	team.Chat, team.Responses = srv.URL+"/v2/tokenplan/team", srv.URL+"/v2/tokenplan/team"
+	team.Anthropic = srv.URL + "/anthropic/tokenplan/team"
+	before := atomic.LoadInt32(&asked)
+	ms, err = team.Fetch(context.Background())
+	if err != nil {
+		t.Fatalf("team fetch: %v", err)
+	}
+	if len(ms) != len(Preset("baidu-qianfan").Models) || atomic.LoadInt32(&asked) != before {
+		t.Fatalf("team: %d models, %d requests", len(ms), atomic.LoadInt32(&asked)-before)
 	}
 
 	api := base
 	api.Chat, api.Responses = srv.URL+"/v2", srv.URL+"/v2"
 	api.Anthropic = srv.URL + "/anthropic"
-	if ms, err := api.Fetch(context.Background()); err != nil || len(ms) != 3 || atomic.LoadInt32(&asked) == 0 {
+	if ms, err := api.Fetch(context.Background()); err != nil || len(ms) != 3 || atomic.LoadInt32(&asked) == before {
 		t.Fatalf("pay as you go: %d models, %d requests, err %v", len(ms), asked, err)
 	}
 }
