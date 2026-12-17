@@ -116,3 +116,48 @@ func TestVersionRunTellsClineNotToUpdate(t *testing.T) {
 		t.Fatalf("got %q", v)
 	}
 }
+
+// Codex's npm package bundles its native binary in a platform package
+// (@openai/codex-win32-x64, whose own package.json is named @openai/codex
+// at 0.177.0-win32-x64) under the wrapper's node_modules. The binary's
+// version is the wrapper's release (0.177.0), not the platform suffix
+// Newer would read as a prerelease (#9792, duanzhiwei0315). Only the
+// wrapper's matching npm alias earns that; anything else keeps the
+// nearest package's version.
+func TestVersionOfCodexNpmBinary(t *testing.T) {
+	for _, c := range []struct {
+		name, wrapper, platform, alias, want string
+	}{
+		{"x64", `{"name":"@openai/codex","version":"0.177.0","optionalDependencies":{"@openai/codex-win32-x64":"npm:@openai/codex@0.177.0-win32-x64"}}`,
+			`{"name":"@openai/codex","version":"0.177.0-win32-x64"}`, "codex-win32-x64", "0.177.0"},
+		{"arm64 prerelease", `{"name":"@openai/codex","version":"0.178.0-beta.1","optionalDependencies":{"@openai/codex-win32-arm64":"npm:@openai/codex@0.178.0-beta.1-win32-arm64"}}`,
+			`{"name":"@openai/codex","version":"0.178.0-beta.1-win32-arm64"}`, "codex-win32-arm64", "0.178.0-beta.1"},
+		{"alias mismatch", `{"name":"@openai/codex","version":"0.177.0","optionalDependencies":{"@openai/codex-win32-x64":"npm:@openai/codex@0.176.0-win32-x64"}}`,
+			`{"name":"@openai/codex","version":"0.177.0-win32-x64"}`, "codex-win32-x64", "0.177.0-win32-x64"},
+		{"wrapper missing", "",
+			`{"name":"@openai/codex","version":"0.177.0-win32-x64"}`, "codex-win32-x64", "0.177.0-win32-x64"},
+		{"wrapper oversized", `{"name":"@openai/codex","version":"0.177.0","pad":"` + strings.Repeat("x", 1<<20) + `","optionalDependencies":{"@openai/codex-win32-x64":"npm:@openai/codex@0.177.0-win32-x64"}}`,
+			`{"name":"@openai/codex","version":"0.177.0-win32-x64"}`, "codex-win32-x64", "0.177.0-win32-x64"},
+		{"unrelated nested", `{"name":"@other/tool","version":"9.9.9","dependencies":{"left-pad":"1.0.0"}}`,
+			`{"name":"@openai/codex","version":"0.177.0-win32-x64"}`, "codex-win32-x64", "0.177.0-win32-x64"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			wrapper := filepath.Join(dir, "node_modules", "@openai", "codex")
+			platform := filepath.Join(wrapper, "node_modules", "@openai", c.alias)
+			exe := filepath.Join(platform, "vendor", "x86_64-pc-windows-msvc", "bin", "codex.exe")
+			os.MkdirAll(filepath.Dir(exe), 0o755)
+			os.WriteFile(exe, []byte("MZ"), 0o755)
+			os.WriteFile(filepath.Join(platform, "package.json"), []byte(c.platform), 0o644)
+			if c.wrapper != "" {
+				os.WriteFile(filepath.Join(wrapper, "package.json"), []byte(c.wrapper), 0o644)
+			}
+			if v := Version(exe); v != c.want {
+				t.Errorf("Version = %q, want %q", v, c.want)
+			}
+			if v := PackageVersion(exe); v != c.want {
+				t.Errorf("PackageVersion = %q, want %q", v, c.want)
+			}
+		})
+	}
+}
